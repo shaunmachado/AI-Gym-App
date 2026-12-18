@@ -114,7 +114,19 @@ erDiagram
 | `knowledge_chunks.embedding` is not created yet. | It needs the pgvector extension; it arrives with RAG in Phase 8 so Phase 1 runs on any PostgreSQL install. |
 | Deleting a user cascades to all their data. Exercises used in templates or workouts cannot be deleted (`RESTRICT`); they are archived instead. | Supports account deletion while protecting history. |
 
-Direct versus indirect muscle volume: `exercise_muscles.role` marks each muscle as `primary` (direct) or `secondary` (indirect). The weighting used for volume (for example 1 set direct and 0.5 set indirect) is defined and documented with the analytics engine in Phase 5.
+### Muscle group volume (analytics, Phase 5)
+
+`exercise_muscles.role` marks each muscle of an exercise as `primary` (direct) or `secondary` (indirect). `app/analytics/muscles.py` counts volume per muscle group like this:
+
+* Only completed, non-warm-up sets from completed sessions count (the same rules as all analytics).
+* Each counted set gives **1 direct set** to every primary muscle of its exercise and **1 indirect set** to every secondary muscle. Bench press (chest primary; front delts and triceps secondary) for 3 sets = chest 3 direct, front delts 3 indirect, triceps 3 indirect.
+* **Weighted sets = direct + 0.5 x indirect.** Direct and indirect counts are always reported separately as well as the weighted total, so the 0.5 factor is visible and can be revisited.
+* Weekly averages divide the totals by the window length in weeks (days / 7; for "all time" the window starts at the first workout; never less than 1 week). The weekly series uses ISO weeks (Monday start, UTC dates from `started_at`).
+* Distribution % is each muscle's share of all weighted sets in the period. "Last trained" looks at all history, direct or indirect.
+* The cardiovascular "muscle group" is left out of muscle analytics.
+* Balance checks: push vs pull compares counted sets of push movement patterns (horizontal/vertical push) with pull patterns (horizontal/vertical pull), healthy ratio 0.67 to 1.5; quads vs hamstrings and biceps vs triceps compare weighted sets, healthy ratio 0.5 to 2. Fewer than 6 sets in total is reported as "not enough data" rather than flagged. Each check returns a plain-language explanation.
+
+Other analytics rules: estimated 1RM uses Epley, `W x (1 + R / 30)`, labelled as an estimate, only for `weight_reps` exercises and sets of 1 to 12 reps. Volume is weight x reps for `weight_reps` and `weighted_bodyweight` exercises. Body weight uses a trailing 7-day time window for its rolling average.
 
 ## Folder structure
 
