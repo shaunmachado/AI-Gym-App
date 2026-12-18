@@ -102,7 +102,11 @@ class TemplateExercise(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     template_id: Mapped[int] = mapped_column(ForeignKey("workout_templates.id", ondelete="CASCADE"))
-    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="RESTRICT"), index=True)
+    # Checked at commit (deferred), not per statement: an exercise in use cannot be deleted on its own,
+    # but deleting a user removes their custom exercises together with the workouts that use them.
+    exercise_id: Mapped[int] = mapped_column(
+        ForeignKey("exercises.id", ondelete="NO ACTION", deferrable=True, initially="DEFERRED"), index=True
+    )
     position: Mapped[int] = mapped_column(Integer)
     target_sets: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     rep_min: Mapped[int | None] = mapped_column(Integer)

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.security import hash_password
@@ -211,3 +211,39 @@ def test_deleting_a_user_cascades_to_their_data(db, user, bench):
     assert db.scalars(select(WorkoutSession)).all() == []
     assert db.scalars(select(WorkoutProgram)).all() == []
     assert db.get(Exercise, bench.id) is not None  # global library is untouched
+
+
+def test_deleting_a_user_removes_custom_exercises_used_in_their_workouts(db, user, bench):
+    custom = Exercise(
+        owner_user_id=user.id,
+        slug="spider-curl",
+        name="Spider Curl",
+        category=ExerciseCategory.DUMBBELL,
+        movement_pattern=MovementPattern.ELBOW_FLEXION,
+        mechanics=Mechanics.ISOLATION,
+    )
+    db.add(custom)
+    db.flush()
+    template = WorkoutTemplate(user_id=user.id, name="Arms")
+    template.exercises.append(TemplateExercise(exercise_id=custom.id, position=0))
+    session = WorkoutSession(user_id=user.id, name="Arms", started_at=datetime.now(UTC))
+    session.exercises.append(WorkoutExercise(exercise_id=custom.id, position=0))
+    db.add_all([template, session])
+    db.flush()
+
+    db.delete(user)
+    db.flush()
+    db.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))  # run the deferred checks now
+    db.expunge_all()
+    assert db.get(Exercise, custom.id) is None
+
+
+def test_an_exercise_in_use_cannot_be_deleted_directly(db, user, bench):
+    session = WorkoutSession(user_id=user.id, name="W", started_at=datetime.now(UTC))
+    session.exercises.append(WorkoutExercise(exercise_id=bench.id, position=0))
+    db.add(session)
+    db.flush()
+    db.delete(db.get(Exercise, bench.id))
+    db.flush()
+    with pytest.raises(IntegrityError):
+        db.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))  # the check that would run at commit
