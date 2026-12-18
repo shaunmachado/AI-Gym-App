@@ -84,3 +84,21 @@ def login(client: TestClient, email: str = "lifter@example.com", password: str =
 def auth_headers(client: TestClient) -> dict[str, str]:
     register(client)
     return {"Authorization": f"Bearer {login(client)}"}
+
+
+def headers_for(client: TestClient, email: str) -> dict[str, str]:
+    """Register (if needed) and log in a user; return Authorization headers."""
+    client.post("/api/v1/auth/register", json={"email": email, "password": PASSWORD})
+    return {"Authorization": f"Bearer {login(client, email=email)}"}
+
+
+@pytest.fixture
+def library(db: Session) -> dict[str, int]:
+    """Seed the global exercise library; returns {exercise slug: id}."""
+    from sqlalchemy import select
+
+    from app.models import Exercise
+    from app.seed.__main__ import seed
+
+    seed(db)
+    return {e.slug: e.id for e in db.scalars(select(Exercise).where(Exercise.owner_user_id.is_(None)))}

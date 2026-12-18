@@ -3,13 +3,10 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import FitnessGoal, IntensityPreference, LengthUnit, TrainingExperience, WeightUnit
-
-
-class ORMModel(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+from app.schemas.common import ORMModel
 
 
 class ProfileRead(ORMModel):
