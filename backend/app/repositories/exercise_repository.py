@@ -3,7 +3,7 @@
 from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Exercise, ExerciseMuscle, MuscleGroup
+from app.models import Exercise, ExerciseMuscle, ExercisePreference, MuscleGroup
 from app.models.enums import ExerciseCategory, Mechanics, MovementPattern, MuscleRole
 
 
@@ -73,3 +73,42 @@ def search(
 
 def list_muscle_groups(db: Session) -> list[MuscleGroup]:
     return list(db.scalars(select(MuscleGroup).order_by(MuscleGroup.region, MuscleGroup.name)))
+
+
+def muscle_groups_by_slug(db: Session, slugs: set[str]) -> dict[str, MuscleGroup]:
+    if not slugs:
+        return {}
+    return {m.slug: m for m in db.scalars(select(MuscleGroup).where(MuscleGroup.slug.in_(slugs)))}
+
+
+def list_visible_by_ids(db: Session, user_id: int, ids: set[int]) -> list[Exercise]:
+    if not ids:
+        return []
+    return list(db.scalars(select(Exercise).where(Exercise.id.in_(ids), visible_to(user_id))))
+
+
+def slug_in_use(db: Session, user_id: int, slug: str, *, exclude_id: int | None = None) -> bool:
+    """True if a global exercise or one of the user's own (archived included) already has this slug."""
+    conditions: list[ColumnElement[bool]] = [Exercise.slug == slug, visible_to(user_id)]
+    if exclude_id is not None:
+        conditions.append(Exercise.id != exclude_id)
+    return db.scalar(select(exists().where(*conditions))) or False
+
+
+def get_preference(db: Session, user_id: int, exercise_id: int) -> ExercisePreference | None:
+    return db.scalar(
+        select(ExercisePreference).where(
+            ExercisePreference.user_id == user_id, ExercisePreference.exercise_id == exercise_id
+        )
+    )
+
+
+def list_preferences(db: Session, user_id: int) -> list[ExercisePreference]:
+    stmt = (
+        select(ExercisePreference)
+        .join(ExercisePreference.exercise)
+        .where(ExercisePreference.user_id == user_id)
+        .options(selectinload(ExercisePreference.exercise))
+        .order_by(Exercise.name, Exercise.id)
+    )
+    return list(db.scalars(stmt))

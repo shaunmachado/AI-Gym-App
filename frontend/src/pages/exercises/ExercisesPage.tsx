@@ -1,10 +1,16 @@
-import { BookOpen } from 'lucide-react'
-import { ComingSoon } from '../../components/ComingSoon'
+import { Route, Routes } from 'react-router'
+import ExerciseDetail from './ExerciseDetail'
+import { EditExercisePage, NewExercisePage } from './ExerciseForm'
+import ExerciseLibrary from './ExerciseLibrary'
 
 /** Owns all routes under /exercises (reached from the Programs tab). */
 export default function ExercisesPage() {
   return (
-    <ComingSoon icon={BookOpen} title="Exercise library" phase="Phase 2"
-      items={['Search and filter exercises', 'Exercise details and alternatives', 'Custom exercises']} />
+    <Routes>
+      <Route index element={<ExerciseLibrary />} />
+      <Route path="new" element={<NewExercisePage />} />
+      <Route path=":id" element={<ExerciseDetail />} />
+      <Route path=":id/edit" element={<EditExercisePage />} />
+    </Routes>
   )
 }
