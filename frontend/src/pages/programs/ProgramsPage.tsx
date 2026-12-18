@@ -1,10 +1,13 @@
-import { ListChecks } from 'lucide-react'
-import { ComingSoon } from '../../components/ComingSoon'
+import { Route, Routes } from 'react-router'
+import ProgramEditorPage from './ProgramEditorPage'
+import ProgramListPage from './ProgramListPage'
 
 /** Owns all routes under /programs. */
 export default function ProgramsPage() {
   return (
-    <ComingSoon icon={ListChecks} title="Programs" phase="Phase 3"
-      items={['Build weekly or rotating programs', 'Rep ranges, sets, rest and supersets', 'Program version history']} />
+    <Routes>
+      <Route index element={<ProgramListPage />} />
+      <Route path=":programId" element={<ProgramEditorPage />} />
+    </Routes>
   )
 }
