@@ -1,0 +1,13 @@
+# Web framework and ASGI server
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+# Database: ORM, migrations, PostgreSQL driver
+sqlalchemy==2.1.10
+alembic==1.20.1
+psycopg[binary]==3.3.10
+# Validation and settings
+pydantic[email]==2.14.4
+pydantic-settings==2.16.4
+# Auth: JWT encoding and Argon2 password hashing
+pyjwt==2.15.1
+pwdlib[argon2]==0.4.2

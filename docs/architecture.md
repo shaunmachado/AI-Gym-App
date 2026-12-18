@@ -1,0 +1,188 @@
+# Architecture
+
+This document covers the Phase 1 foundation: the system overview, the database design, the folder structure and the decisions made so far. It is updated as later phases land.
+
+## System overview
+
+```mermaid
+flowchart TD
+    A["React + TypeScript PWA<br/>(Vite, Tailwind)"] -->|"/api/v1 (JSON, JWT)"| B["FastAPI backend"]
+    B --> R["Routers<br/>(HTTP only)"]
+    R --> S["Services<br/>(business rules)"]
+    S --> P["Repositories<br/>(queries)"]
+    P --> DB[("PostgreSQL")]
+    S --> AN["Analytics engine<br/>(Phase 5)"]
+    S --> AI["AI orchestrator<br/>(Phases 6-8)"]
+    AI --> T["Structured data tools"] --> S
+    AI --> RAG["RAG retrieval<br/>(pgvector, Phase 8)"] --> DB
+    AI --> LLM["Claude API"]
+    LLM --> V["Recommendation validator"] --> S
+```
+
+**Layers in the backend**
+
+| Layer | Folder | Responsibility |
+|---|---|---|
+| Routers | `backend/app/routers/` | HTTP: parse requests, call a service, shape the response. No business logic. |
+| Schemas | `backend/app/schemas/` | Pydantic request and response models with validation. |
+| Services | `backend/app/services/` | Business rules (registration, token rotation, goal history). Raise domain errors from `app/utils/errors.py`, never HTTP exceptions, so AI tools and background jobs can reuse them. |
+| Repositories | `backend/app/repositories/` | SQLAlchemy queries. No rules. |
+| Models | `backend/app/models/` | SQLAlchemy 2.0 ORM models, one module per area. |
+| Auth | `backend/app/auth/` | Password hashing, JWTs, the `CurrentUser` dependency. |
+
+User identity always comes from the verified access token (`CurrentUser`), never from a request parameter. Every later endpoint and every AI tool must filter by that user id.
+
+## Authentication
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as API
+    B->>A: POST /auth/login {email, password}
+    A-->>B: {access_token} + Set-Cookie refresh_token (HttpOnly, path=/api/v1/auth)
+    B->>A: GET /users/me  (Authorization: Bearer access_token)
+    Note over B,A: access token expires after 15 min
+    B->>A: POST /auth/refresh (cookie sent automatically)
+    A-->>B: new access_token + new refresh cookie (old one revoked)
+```
+
+* Passwords are hashed with Argon2id (`pwdlib`). Login takes the same time whether or not the email exists, so accounts cannot be discovered by timing.
+* Access tokens are short-lived HS256 JWTs kept only in memory in the browser.
+* Refresh tokens are random opaque strings in an HttpOnly, SameSite=Strict cookie that is only sent to `/api/v1/auth`. The database stores only their SHA-256 hash.
+* Each refresh rotates the token. If an already-used refresh token is presented again, the whole token family is revoked (stolen-token detection) and the user must log in again.
+* In development the Vite dev server proxies `/api` to the backend, so the browser sees one origin and the cookie works without cross-site settings.
+
+## Database
+
+24 tables from the spec, plus `refresh_tokens` (auth) and `exercise_alternatives` (links between substitutable exercises). Every table has timezone-aware `created_at` (and `updated_at` where rows change).
+
+### Core workout relationships
+
+```mermaid
+erDiagram
+    USERS ||--|| USER_PROFILES : has
+    USERS ||--|| USER_PREFERENCES : has
+    USERS ||--o{ USER_GOALS : "sets (history kept)"
+    USERS ||--o{ REFRESH_TOKENS : "logs in with"
+    USERS ||--o{ EXERCISES : "creates custom"
+    EXERCISES ||--o{ EXERCISE_MUSCLES : trains
+    MUSCLE_GROUPS ||--o{ EXERCISE_MUSCLES : "trained by"
+    EXERCISES }o--o{ EXERCISES : "alternative to"
+    USERS ||--o{ EXERCISE_PREFERENCES : configures
+    EXERCISES ||--o{ EXERCISE_PREFERENCES : "configured in"
+    USERS ||--o{ WORKOUT_PROGRAMS : creates
+    WORKOUT_PROGRAMS ||--o{ PROGRAM_VERSIONS : "versioned as"
+    PROGRAM_VERSIONS ||--o{ WORKOUT_TEMPLATES : defines
+    WORKOUT_TEMPLATES ||--o{ TEMPLATE_EXERCISES : includes
+    EXERCISES ||--o{ TEMPLATE_EXERCISES : references
+    USERS ||--o{ WORKOUT_SESSIONS : performs
+    WORKOUT_TEMPLATES o|--o{ WORKOUT_SESSIONS : "started from"
+    WORKOUT_SESSIONS ||--o{ WORKOUT_EXERCISES : contains
+    EXERCISES ||--o{ WORKOUT_EXERCISES : references
+    WORKOUT_EXERCISES ||--o{ WORKOUT_SETS : contains
+    WORKOUT_SETS ||--o{ PERSONAL_RECORDS : achieves
+    USERS ||--o{ BODY_MEASUREMENTS : logs
+    USERS ||--o{ RECOVERY_LOGS : logs
+```
+
+### AI tables
+
+```mermaid
+erDiagram
+    USERS ||--o{ AI_RECOMMENDATIONS : receives
+    EXERCISES o|--o{ AI_RECOMMENDATIONS : about
+    WORKOUT_SESSIONS o|--o{ AI_RECOMMENDATIONS : "follows"
+    USERS ||--o{ AI_CONVERSATIONS : has
+    AI_CONVERSATIONS ||--o{ AI_MESSAGES : contains
+    USERS ||--o{ AI_MEMORIES : "remembered as"
+    KNOWLEDGE_DOCUMENTS ||--o{ KNOWLEDGE_CHUNKS : "split into"
+```
+
+### Design decisions
+
+| Decision | Why |
+|---|---|
+| Sessions snapshot the template (name, target sets, rep range, rest) when they start. Templates are referenced with `ON DELETE SET NULL`. | Editing or deleting a template must never change a completed workout. |
+| Set weights are stored exactly as entered, with their unit (`weight` + `weight_unit`). Profile body values are stored in metric (`height_cm`, `current_weight_kg`) with the display units saved separately. | A 185 lb set stays 185 lb instead of 83.91 kg and back. Conversions happen in analytics, with documented precision. |
+| `position` columns order exercises in templates and sessions and sets in exercises. | Order is independent of ids, so drag-and-drop reordering is a cheap update, and the same exercise can appear twice in one workout. |
+| Enums are stored as VARCHAR with the values validated in Python, not as PostgreSQL ENUM types. | Adding a value (a new set type, a new goal) is a code change, not a migration that alters a type. |
+| Program structure lives in `program_versions`. The current version is the highest `version_number`. | History of programs is preserved, and sessions point to the exact version they followed. |
+| At most one active program per user (partial unique index). Global exercise slugs are unique; custom exercises are unique per owner. | Integrity enforced by the database, not only by code. |
+| Goals are never deleted when changed: dropped goals get `ended_at`. | The AI and analytics can see how goals changed over time. |
+| `workout_sessions.client_id` (UUID) is unique per user. | An offline client can retry a submission without creating a duplicate workout. |
+| CHECK constraints for RIR (0-10), RPE (1-10), non-negative weights and reps, a unit whenever a weight is set, recovery ratings 1-5. | Bad data is rejected even if a bug slips past API validation. |
+| `knowledge_chunks.embedding` is not created yet. | It needs the pgvector extension; it arrives with RAG in Phase 8 so Phase 1 runs on any PostgreSQL install. |
+| Deleting a user cascades to all their data. Exercises used in templates or workouts cannot be deleted (`RESTRICT`); they are archived instead. | Supports account deletion while protecting history. |
+
+Direct versus indirect muscle volume: `exercise_muscles.role` marks each muscle as `primary` (direct) or `secondary` (indirect). The weighting used for volume (for example 1 set direct and 0.5 set indirect) is defined and documented with the analytics engine in Phase 5.
+
+## Folder structure
+
+```text
+AI-Gym-App/
+├── backend/
+│   ├── app/
+│   │   ├── main.py              FastAPI app factory, CORS, error handlers
+│   │   ├── config.py            Settings from environment / .env
+│   │   ├── database.py          Engine, session, get_db dependency
+│   │   ├── auth/                Hashing, JWT, CurrentUser dependency
+│   │   ├── models/              SQLAlchemy models (user, exercise, program, workout, body, ai)
+│   │   ├── schemas/             Pydantic request/response models
+│   │   ├── routers/             health, auth, users
+│   │   ├── services/            auth_service, user_service
+│   │   ├── repositories/        user_repository
+│   │   ├── seed/                Exercise library seed data (python -m app.seed)
+│   │   └── utils/               Domain errors
+│   ├── migrations/              Alembic environment and versions
+│   ├── tests/                   Pytest suite (real PostgreSQL)
+│   ├── alembic.ini
+│   ├── pyproject.toml           Pytest and Ruff settings
+│   ├── requirements.txt         Runtime dependencies
+│   ├── requirements-dev.txt     Test and lint dependencies
+│   └── Dockerfile
+├── frontend/
+│   ├── public/                  PWA manifest and icon
+│   └── src/
+│       ├── components/          Shared UI (Card, Button, TextField, ProtectedRoute)
+│       ├── layouts/             AppLayout with the bottom tab bar
+│       ├── pages/               Login, Register, Home, Workout, Programs, Progress, AI Coach
+│       ├── services/            API client (token handling, refresh)
+│       ├── stores/              Auth context
+│       ├── types/               API types
+│       └── test/                Vitest setup
+├── docker/                      Database init script
+├── docs/                        Architecture and development checklist
+├── knowledge_base/              Curated RAG sources (Phase 8)
+├── docker-compose.yml
+├── .env.example
+└── README.md
+```
+
+Folders from the spec that have no code yet (`analytics/`, `ai/`, `frontend/src/hooks`, `frontend/src/utils`) are created in the phase that needs them.
+
+## Dependencies
+
+**Backend**
+
+| Package | Purpose |
+|---|---|
+| fastapi, uvicorn | Web framework and ASGI server; automatic OpenAPI docs at `/docs`. |
+| sqlalchemy | ORM (2.0-style typed models). |
+| alembic | Database migrations. |
+| psycopg[binary] | PostgreSQL driver (psycopg 3). Binary wheels avoid needing a C compiler on Windows. |
+| pydantic[email], pydantic-settings | Validation, email validation and settings from environment variables. |
+| pyjwt | Signing and verifying access tokens. |
+| pwdlib[argon2] | Argon2id password hashing. |
+| pytest, httpx2, ruff (dev) | Tests, the FastAPI test client transport, and linting/formatting. |
+
+**Frontend**
+
+| Package | Purpose |
+|---|---|
+| react, react-dom, typescript, vite | App framework, types and dev server/build. |
+| react-router | Client-side routing. |
+| tailwindcss, @tailwindcss/vite | Styling with design tokens (dark charcoal and green accent). |
+| lucide-react | Consistent icon set. |
+| vitest, jsdom, @testing-library/* (dev) | Component and unit tests. |
+
+shadcn/ui, Recharts and a service worker for offline use are added when the screens that need them are built (Phases 3 to 5).
