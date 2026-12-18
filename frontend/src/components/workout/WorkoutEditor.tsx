@@ -50,6 +50,7 @@ export function WorkoutEditor({
 
       {adding && (
         <ExercisePicker
+          allowCreate
           onClose={() => setAdding(false)}
           onSelect={(exercise) => {
             sync.addExercise(exercise)
@@ -60,6 +61,7 @@ export function WorkoutEditor({
       {replacing && (
         <ExercisePicker
           title={`Replace ${replacing.exercise_name}`}
+          allowCreate
           onClose={() => setReplacing(null)}
           onSelect={(exercise) => {
             sync.replaceExercise(replacing.id, exercise)

@@ -233,6 +233,7 @@ export default function ProgramEditorPage() {
 
       {pickerFor !== null && (
         <ExercisePicker
+          allowCreate
           onClose={() => setPickerFor(null)}
           onSelect={(exercise) => {
             const templateId = pickerFor
