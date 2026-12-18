@@ -43,7 +43,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 docker compose up -d db
 ```
 
-This starts PostgreSQL on port 5433 (so it does not clash with a local install on 5432) and creates both `ai_gym` and `ai_gym_test`.
+This starts PostgreSQL on port 5433 (so it does not clash with a local install on 5432) and creates both `ai_gym` and `ai_gym_test`. If something else already uses port 5433, change `POSTGRES_PORT` and the port in both URLs in `.env` (for example to 5434) and run the command again.
 
 **Option B, an existing local PostgreSQL.** Create a user and the two databases (enter the `postgres` superuser password when asked, and use your own password in place of `your-password`):
 
