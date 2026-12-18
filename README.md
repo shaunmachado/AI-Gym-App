@@ -2,7 +2,7 @@
 
 An AI personal trainer: plan workout programs, log workouts in the gym, track progress, and get data-driven coaching from an AI that reads your actual training history.
 
-**Status:** Phase 1 (project foundation) is complete: database schema, migrations, authentication, user profile and goals, an exercise library seed, and the mobile-first app shell. See [docs/development-checklist.md](docs/development-checklist.md) for what is next and [docs/architecture.md](docs/architecture.md) for the design.
+**Status:** Phases 1 to 5 are complete: accounts and goals, the exercise library, the program builder, live workout tracking with history, and progress analytics with personal records and body weight. The AI coach (Phases 6 to 8) is next. See [docs/development-checklist.md](docs/development-checklist.md) for what is next and [docs/architecture.md](docs/architecture.md) for the design.
 
 | Part | Stack |
 |---|---|
@@ -115,7 +115,7 @@ npm run build
 5. Add a **pytest** run configuration with working directory `backend` and target `tests`.
 6. For the frontend, open `frontend\package.json` and run the `dev` script from the gutter, or add an npm run configuration.
 
-## API (Phase 1)
+## API
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -127,6 +127,16 @@ npm run build
 | GET, PATCH | `/api/v1/users/me` | Read or update account and profile |
 | GET, PATCH | `/api/v1/users/me/preferences` | Read or update training preferences |
 | GET, PUT | `/api/v1/users/me/goals` | Read or replace current fitness goals (history is kept) |
+| GET, POST, PATCH | `/api/v1/exercises`, `/api/v1/exercises/{id}` | Search the library, custom exercises |
+| GET, PUT | `/api/v1/exercises/{id}/preference` | Per-exercise targets and progression settings |
+| GET, POST, PATCH, DELETE | `/api/v1/programs`, `/api/v1/templates` | Programs, versions and training days |
+| GET | `/api/v1/programs/active/next-workout` | Today's or the next workout |
+| GET, POST, PATCH, DELETE | `/api/v1/workouts`, `/api/v1/workout-exercises`, `/api/v1/sets` | Live tracking and history |
+| GET | `/api/v1/exercises/{id}/history`, `/api/v1/workouts/export` | Exercise history, CSV/JSON export |
+| GET | `/api/v1/analytics/*` | Dashboard, strength, volume, muscle groups, records, body weight |
+| GET, POST, PATCH, DELETE | `/api/v1/body-measurements` | Body weight and measurements |
+
+The full list with request and response shapes is at http://localhost:8000/docs.
 
 ## Security notes
 

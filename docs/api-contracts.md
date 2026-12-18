@@ -1,5 +1,7 @@
 # Cross-feature contracts (Phases 2 to 5)
 
+All four areas are built and merged. The interactive API docs at http://localhost:8000/docs list every endpoint with its request and response shapes.
+
 Phases 2 to 5 are built in parallel. These are the agreements between features so each can be built and tested on its own. Base path for every endpoint: `/api/v1`. Every endpoint requires a logged-in user, and every query must be limited to that user's data (return 404, not 403, for another user's object).
 
 ## Ownership
@@ -72,4 +74,4 @@ Analytics reads the database directly with these rules:
 
 ## Personal records (provided by Analytics)
 
-`app/analytics/records.py` exposes `update_personal_records(db, session: WorkoutSession) -> list[PersonalRecord]`: it compares the session's sets with earlier history and stores new records. After the branches are merged, `POST /workouts/{id}/finish` calls it and returns the new records.
+`app/analytics/records.py` exposes `update_personal_records(db, session: WorkoutSession) -> list[PersonalRecord]`: it compares the session's sets with earlier history and stores new records. `POST /workouts/{id}/finish` calls it and returns the new records as `new_personal_records`. Editing or deleting a completed workout calls `rebuild_personal_records(db, user_id)`.

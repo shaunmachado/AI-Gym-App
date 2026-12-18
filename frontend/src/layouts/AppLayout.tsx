@@ -1,5 +1,6 @@
 import { Bot, Dumbbell, House, LineChart, ListChecks, LogOut } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
+import { ActiveWorkoutBanner } from '../components/workout/ActiveWorkoutBanner'
 import { useAuth } from '../stores/auth-context'
 
 const TABS = [
@@ -26,7 +27,8 @@ export function AppLayout() {
         </button>
       </header>
 
-      <main className="flex-1 px-5 pt-2 pb-28">
+      <main className="flex-1 space-y-4 px-5 pt-2 pb-28">
+        <ActiveWorkoutBanner />
         <Outlet />
       </main>
 

@@ -10,6 +10,8 @@ Rules kept here (not in the router) so AI tools and background jobs can reuse th
   has no separate column for it). Resuming adds the pause length to
   `paused_seconds` and clears `ended_at`; the API exposes it as `paused_at`.
 * `duration_seconds = ended_at - started_at - paused_seconds` when a session finishes.
+* Finishing a session stores its personal records. Editing or deleting a completed
+  session rebuilds the user's records, because later records may depend on it.
 """
 
 import csv
@@ -22,6 +24,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.analytics.records import rebuild_personal_records, update_personal_records
 from app.models import PersonalRecord, User, WorkoutExercise, WorkoutSession, WorkoutSet
 from app.models.enums import SetType, WeightUnit, WorkoutStatus
 from app.repositories import workout_repository
@@ -61,6 +64,14 @@ class ActiveWorkoutExistsError(ConflictError):
 
 
 # ---------- helpers ----------
+
+
+def _commit(db: Session, user: User, session: WorkoutSession) -> None:
+    """Commit a change to a session, rebuilding personal records if it changed history."""
+    if session.status == WorkoutStatus.COMPLETED:
+        db.flush()
+        rebuild_personal_records(db, user.id)
+    db.commit()
 
 
 def _now() -> datetime:
@@ -317,12 +328,17 @@ def update_workout(db: Session, user: User, session_id: int, data: WorkoutUpdate
     if session.status == WorkoutStatus.COMPLETED and session.ended_at is not None:
         session.duration_seconds = max(0, _seconds(session.ended_at, session.started_at) - session.paused_seconds)
 
-    db.commit()
+    _commit(db, user, session)
     return _get_session(db, user, session.id)
 
 
 def delete_workout(db: Session, user: User, session_id: int) -> None:
-    db.delete(_get_session(db, user, session_id))
+    session = _get_session(db, user, session_id)
+    completed = session.status == WorkoutStatus.COMPLETED
+    db.delete(session)
+    if completed:
+        db.flush()
+        rebuild_personal_records(db, user.id)
     db.commit()
 
 
@@ -346,13 +362,7 @@ def finish_workout(
         session.notes = data.notes
     db.flush()
 
-    # ---- INTEGRATION POINT (Analytics, Phase 5) ------------------------------------
-    # After the analytics branch is merged, replace the next line with:
-    #     from app.analytics.records import update_personal_records
-    #     records = update_personal_records(db, session)
-    # The router already returns these records as `new_personal_records`.
-    records: list[PersonalRecord] = []
-    # ---------------------------------------------------------------------------------
+    records = update_personal_records(db, session)
 
     db.commit()
     return _get_session(db, user, session.id), records
@@ -379,7 +389,7 @@ def add_exercise(db: Session, user: User, session_id: int, data: WorkoutExercise
     )
     we.exercise = exercise
     session.exercises.append(we)
-    db.commit()
+    _commit(db, user, session)
     return _get_workout_exercise(db, user, we.id)
 
 
@@ -399,7 +409,7 @@ def update_workout_exercise(
         siblings = [e for e in _ordered(we.session.exercises) if e.id != we.id]
         siblings.insert(min(position, len(siblings)), we)
         _renumber(siblings)
-    db.commit()
+    _commit(db, user, we.session)
     return _get_workout_exercise(db, user, we.id)
 
 
@@ -423,7 +433,7 @@ def replace_exercise(db: Session, user: User, workout_exercise_id: int, exercise
     we.exercise = exercise
     for s in we.sets:  # values typed for the old exercise no longer apply
         s.weight = s.reps = s.duration_seconds = s.distance_m = s.rir = s.rpe = None
-    db.commit()
+    _commit(db, user, we.session)
     return _get_workout_exercise(db, user, we.id)
 
 
@@ -432,7 +442,7 @@ def delete_workout_exercise(db: Session, user: User, workout_exercise_id: int) -
     session = we.session
     session.exercises.remove(we)
     _renumber(_ordered(session.exercises))
-    db.commit()
+    _commit(db, user, session)
 
 
 # ---------- sets ----------
@@ -467,7 +477,7 @@ def add_set(db: Session, user: User, workout_exercise_id: int, data: SetCreate) 
     for field, value in values.items():
         setattr(new_set, field, value)
     we.sets.append(new_set)
-    db.commit()
+    _commit(db, user, we.session)
     db.refresh(new_set)  # numeric values as stored (e.g. 185 -> 185.00)
     return new_set
 
@@ -487,7 +497,7 @@ def update_set(db: Session, user: User, set_id: int, data: SetUpdate) -> Workout
     if completed is not None and completed != s.is_completed:
         s.is_completed = completed
         s.completed_at = _now() if completed else None
-    db.commit()
+    _commit(db, user, s.workout_exercise.session)
     db.refresh(s)
     return s
 
@@ -497,7 +507,7 @@ def delete_set(db: Session, user: User, set_id: int) -> None:
     we = s.workout_exercise
     we.sets.remove(s)
     _renumber(_ordered_sets(we.sets))
-    db.commit()
+    _commit(db, user, we.session)
 
 
 # ---------- previous performance ----------

@@ -1,5 +1,6 @@
 import { Check, Target } from 'lucide-react'
 import { useState } from 'react'
+import { HomeOverview } from '../components/home/HomeOverview'
 import { Button, Card, ErrorText } from '../components/ui'
 import { api, ApiError } from '../services/api'
 import { useAuth } from '../stores/auth-context'
@@ -120,13 +121,7 @@ export function HomePage() {
         )}
       </Card>
 
-      <Card>
-        <h2 className="mb-2 font-semibold">Today</h2>
-        <p className="text-sm text-muted">
-          Your scheduled workout, training streak, recent personal records and AI insights will appear here once
-          programs and workout tracking are built (Phases 3 to 7).
-        </p>
-      </Card>
+      <HomeOverview />
     </div>
   )
 }
