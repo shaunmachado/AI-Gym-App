@@ -1,12 +1,20 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, status
 
 from app.auth.dependencies import CurrentUser, DbSession
 from app.models.enums import ExerciseCategory, Mechanics, MovementPattern, MuscleRole
 from app.repositories import exercise_repository
 from app.schemas.common import Page
-from app.schemas.exercise import ExerciseRead, ExerciseSummary, MuscleGroupRead
+from app.schemas.exercise import (
+    ExerciseCreate,
+    ExercisePreferenceRead,
+    ExercisePreferenceUpdate,
+    ExerciseRead,
+    ExerciseSummary,
+    ExerciseUpdate,
+    MuscleGroupRead,
+)
 from app.services import exercise_service
 
 router = APIRouter(tags=["exercises"])
@@ -48,7 +56,37 @@ def list_exercises(
 
 @router.get("/exercises/{exercise_id}")
 def get_exercise(exercise_id: int, user: CurrentUser, db: DbSession) -> ExerciseRead:
-    return exercise_service.to_read(exercise_service.get_visible_exercise(db, user, exercise_id))
+    return exercise_service.to_read(exercise_service.get_visible_exercise(db, user, exercise_id), user.id)
+
+
+@router.post("/exercises", status_code=status.HTTP_201_CREATED)
+def create_exercise(body: ExerciseCreate, user: CurrentUser, db: DbSession) -> ExerciseRead:
+    """Create a custom exercise visible only to the current user."""
+    return exercise_service.to_read(exercise_service.create_custom_exercise(db, user, body), user.id)
+
+
+@router.patch("/exercises/{exercise_id}")
+def update_exercise(exercise_id: int, body: ExerciseUpdate, user: CurrentUser, db: DbSession) -> ExerciseRead:
+    """Edit or archive (`is_archived`) one of the user's custom exercises. Library exercises are read-only."""
+    return exercise_service.to_read(exercise_service.update_custom_exercise(db, user, exercise_id, body), user.id)
+
+
+@router.get("/exercises/{exercise_id}/preference")
+def get_exercise_preference(exercise_id: int, user: CurrentUser, db: DbSession) -> ExercisePreferenceRead:
+    return exercise_service.get_preference(db, user, exercise_id)
+
+
+@router.put("/exercises/{exercise_id}/preference")
+def set_exercise_preference(
+    exercise_id: int, body: ExercisePreferenceUpdate, user: CurrentUser, db: DbSession
+) -> ExercisePreferenceRead:
+    return exercise_service.set_preference(db, user, exercise_id, body)
+
+
+@router.get("/exercise-preferences")
+def list_exercise_preferences(user: CurrentUser, db: DbSession) -> list[ExercisePreferenceRead]:
+    """The preferences the user has saved, ordered by exercise name."""
+    return exercise_service.list_preferences(db, user)
 
 
 @router.get("/muscle-groups")
