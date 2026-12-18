@@ -1,11 +1,18 @@
-import { Dumbbell } from 'lucide-react'
-import { ComingSoon } from '../../components/ComingSoon'
+import { Navigate, Route, Routes } from 'react-router'
+import { ExerciseHistoryPage } from './ExerciseHistoryPage'
+import { HistoryDetailPage } from './HistoryDetailPage'
+import { HistoryPage } from './HistoryPage'
+import { WorkoutHome } from './WorkoutHome'
 
 /** Owns all routes under /workout. */
 export default function WorkoutPage() {
   return (
-    <ComingSoon icon={Dumbbell} title="Workout" phase="Phase 4"
-      items={['Start a workout from a template or empty', 'Log weight, reps, RIR and RPE per set',
-        'See your previous performance', 'Automatic rest timer', 'Offline logging and auto-save']} />
+    <Routes>
+      <Route index element={<WorkoutHome />} />
+      <Route path="history" element={<HistoryPage />} />
+      <Route path="history/:id" element={<HistoryDetailPage />} />
+      <Route path="exercise/:exerciseId" element={<ExerciseHistoryPage />} />
+      <Route path="*" element={<Navigate to="/workout" replace />} />
+    </Routes>
   )
 }

@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routers import analytics, auth, body, exercises, health, users
+from app.routers import analytics, auth, body, exercises, health, users, workouts
 from app.routers import programs as programs_router
 from app.routers import templates as templates_router
 from app.utils.errors import AppError
@@ -44,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(exercises.router, prefix=settings.api_v1_prefix)
     app.include_router(programs_router.router, prefix=settings.api_v1_prefix)
     app.include_router(templates_router.router, prefix=settings.api_v1_prefix)
+    app.include_router(workouts.router, prefix=settings.api_v1_prefix)
     app.include_router(analytics.router, prefix=settings.api_v1_prefix)
     app.include_router(body.router, prefix=settings.api_v1_prefix)
     return app
