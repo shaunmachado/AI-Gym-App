@@ -43,8 +43,15 @@ class Settings(BaseSettings):
     # Browser origins allowed to call the API (comma separated in the env var).
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
 
-    # AI providers (used from Phase 6 on; optional until then).
+    # AI. Without an API key, knowledge search still works but answers are not written.
     anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = "claude-opus-5-5"
+
+    # Retrieval (RAG). The embedding model runs locally; it is downloaded on first use.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    knowledge_base_dir: Path = REPO_ROOT / "knowledge_base"
+    # Passages scoring below this cosine similarity are treated as not relevant.
+    rag_min_score: float = 0.55
 
     @field_validator("cors_origins", mode="before")
     @classmethod

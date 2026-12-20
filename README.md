@@ -2,7 +2,7 @@
 
 An AI personal trainer: plan workout programs, log workouts in the gym, track progress, and get data-driven coaching from an AI that reads your actual training history.
 
-**Status:** Phases 1 to 5 are complete: accounts and goals, the exercise library, the program builder, live workout tracking with history, and progress analytics with personal records and body weight. The AI coach (Phases 6 to 8) is next. See [docs/development-checklist.md](docs/development-checklist.md) for what is next and [docs/architecture.md](docs/architecture.md) for the design.
+**Status:** Phases 1 to 5 are complete: accounts and goals, the exercise library, the program builder, live workout tracking with history, and progress analytics with personal records and body weight. Retrieval-augmented generation (RAG, the knowledge half of Phase 8) is in: the AI Coach screen answers training questions from a curated, cited knowledge base. The rest of the AI coach (chat about your own data, recommendations, memory) is next. See [docs/development-checklist.md](docs/development-checklist.md) for what is next and [docs/architecture.md](docs/architecture.md) for the design.
 
 | Part | Stack |
 |---|---|
@@ -29,6 +29,7 @@ Copy-Item .env.example .env
 Then edit `.env`:
 
 - Set `POSTGRES_PASSWORD` and put the same password into `DATABASE_URL` and `TEST_DATABASE_URL`.
+- Optional: set `ANTHROPIC_API_KEY` to get written answers on the AI Coach screen. Without it, the coach still shows the most relevant knowledge-base notes.
 - Set `JWT_SECRET_KEY` to the output of:
 
 ```powershell
@@ -62,8 +63,11 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 alembic upgrade head
 python -m app.seed
+python -m app.ai.ingest
 uvicorn app.main:app --reload
 ```
+
+`python -m app.ai.ingest` loads `knowledge_base/*.md` into the database with embeddings. The first run downloads a small local embedding model (about 130 MB). Run it again after editing the notes; unchanged files are skipped.
 
 - API: http://localhost:8000/api/v1
 - Interactive API docs: http://localhost:8000/docs
@@ -135,6 +139,9 @@ npm run build
 | GET | `/api/v1/exercises/{id}/history`, `/api/v1/workouts/export` | Exercise history, CSV/JSON export |
 | GET | `/api/v1/analytics/*` | Dashboard, strength, volume, muscle groups, records, body weight |
 | GET, POST, PATCH, DELETE | `/api/v1/body-measurements` | Body weight and measurements |
+| GET | `/api/v1/ai/knowledge/search?q=` | Knowledge-base passages closest to a question |
+| POST | `/api/v1/ai/knowledge/ask` | Answer a question from the knowledge base, citing the passages used |
+| GET | `/api/v1/ai/knowledge/documents` | Knowledge-base sources and their citations |
 
 The full list with request and response shapes is at http://localhost:8000/docs.
 

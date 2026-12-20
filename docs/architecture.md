@@ -14,7 +14,7 @@ flowchart TD
     S --> AN["Analytics engine<br/>(Phase 5)"]
     S --> AI["AI orchestrator<br/>(Phases 6-8)"]
     AI --> T["Structured data tools"] --> S
-    AI --> RAG["RAG retrieval<br/>(pgvector, Phase 8)"] --> DB
+    AI --> RAG["RAG retrieval<br/>(pgvector)"] --> DB
     AI --> LLM["Claude API"]
     LLM --> V["Recommendation validator"] --> S
 ```
@@ -111,8 +111,17 @@ erDiagram
 | Goals are never deleted when changed: dropped goals get `ended_at`. | The AI and analytics can see how goals changed over time. |
 | `workout_sessions.client_id` (UUID) is unique per user. | An offline client can retry a submission without creating a duplicate workout. |
 | CHECK constraints for RIR (0-10), RPE (1-10), non-negative weights and reps, a unit whenever a weight is set, recovery ratings 1-5. | Bad data is rejected even if a bug slips past API validation. |
-| `knowledge_chunks.embedding` is not created yet. | It needs the pgvector extension; it arrives with RAG in Phase 8 so Phase 1 runs on any PostgreSQL install. |
-| Deleting a user cascades to all their data. Exercises used in templates or workouts cannot be deleted (`RESTRICT`); they are archived instead. | Supports account deletion while protecting history. |
+| `knowledge_chunks.embedding` is a `vector(384)` column with an HNSW cosine index; the migration enables the pgvector extension. | Semantic search runs inside PostgreSQL next to the rest of the data, as the spec asks. |
+| Deleting a user cascades to all their data. Exercises used in templates or workouts cannot be deleted (a deferred `NO ACTION` check); they are archived instead. | Supports account deletion while protecting history. |
+
+### Knowledge retrieval (RAG)
+
+- **Sources.** `knowledge_base/*.md`: one document per file, YAML front matter for title, topics, evidence type (`research` or `practice`) and citations. Each `## ` section is one chunk.
+- **Ingestion.** `python -m app.ai.ingest` (`app/ai/ingest.py`) embeds each chunk together with its title, heading and topics, and stores it in `knowledge_chunks`. A SHA-256 of the file and the embedding model name makes re-runs skip unchanged files; edited files are re-embedded and deleted files removed.
+- **Embeddings.** `BAAI/bge-small-en-v1.5` (384 dimensions) runs locally through fastembed (`app/ai/embeddings.py`), so search needs no API key. The model is behind a small `Embedder` protocol; tests use a deterministic fake.
+- **Search.** `app/ai/retrieval.py` orders chunks by pgvector cosine distance. Matches below `RAG_MIN_SCORE` (default 0.55) are dropped: on-topic questions score about 0.6 to 0.9, unrelated ones about 0.4.
+- **Answers.** `app/services/knowledge_service.py` sends the top 5 passages, numbered, to Claude (`app/ai/providers.py`, model `ANTHROPIC_MODEL`, low effort, server-side refusal fallback). The prompt (`app/ai/prompts.py`) requires `[n]` citations, says when the notes don't cover a question, labels research versus practice, and forbids invented user data and diagnoses. The response marks which passages were cited. Without an API key, or if the call fails, the passages are returned with a notice instead.
+- **Not yet.** The coach does not see the user's own training data here; that arrives with Phase 6 tool calling, which will reuse this retrieval.
 
 ### Muscle group volume (analytics, Phase 5)
 
@@ -164,7 +173,7 @@ AI-Gym-App/
 │       └── test/                Vitest setup
 ├── docker/                      Database init script
 ├── docs/                        Architecture and development checklist
-├── knowledge_base/              Curated RAG sources (Phase 8)
+├── knowledge_base/              Curated, cited RAG sources (one Markdown file per document)
 ├── docker-compose.yml
 ├── .env.example
 └── README.md

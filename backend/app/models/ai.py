@@ -1,7 +1,7 @@
 """AI recommendations, conversations, memory and the RAG knowledge base.
 
-The `knowledge_chunks.embedding` vector column is added in Phase 8 together with
-the pgvector extension, so Phase 1 runs on any PostgreSQL install.
+`knowledge_chunks.embedding` is a pgvector column, so the database needs the
+pgvector extension (the docker-compose image includes it).
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -87,12 +88,21 @@ class AIMemory(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
 
+# Dimensions of the embedding model (BAAI/bge-small-en-v1.5). Changing models with another
+# size needs a migration for the column.
+EMBEDDING_DIMENSIONS = 384
+
+
 class KnowledgeDocument(CreatedAtMixin, Base):
     """A curated fitness knowledge source used for retrieval-augmented generation."""
 
     __tablename__ = "knowledge_documents"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Stable identity of the source, e.g. the knowledge_base file name without ".md".
+    slug: Mapped[str] = mapped_column(String(200), unique=True)
+    # "research" summarises published studies; "practice" is coaching guidance.
+    evidence: Mapped[str] = mapped_column(String(16), default="research", server_default="research")
     title: Mapped[str] = mapped_column(String(300))
     source: Mapped[str | None] = mapped_column(String(300))
     url: Mapped[str | None] = mapped_column(String(1000))
@@ -108,13 +118,23 @@ class KnowledgeDocument(CreatedAtMixin, Base):
 
 class KnowledgeChunk(CreatedAtMixin, Base):
     __tablename__ = "knowledge_chunks"
-    __table_args__ = (UniqueConstraint("document_id", "chunk_index"),)
+    __table_args__ = (
+        UniqueConstraint("document_id", "chunk_index"),
+        Index(
+            "ix_knowledge_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("knowledge_documents.id", ondelete="CASCADE"))
     chunk_index: Mapped[int] = mapped_column(Integer)
+    heading: Mapped[str | None] = mapped_column(String(300))
     content: Mapped[str] = mapped_column(Text)
     token_count: Mapped[int | None] = mapped_column(Integer)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
     extra: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, default=dict, server_default="{}")
 
     document: Mapped[KnowledgeDocument] = relationship(back_populates="chunks")

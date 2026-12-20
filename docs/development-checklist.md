@@ -61,7 +61,8 @@ Tracks what is built and what is next, by roadmap phase (see Section 13 of the s
 
 - [ ] Phase 6: Claude API integration, tool calling, chat
 - [ ] Phase 7: progression recommendations with validation, post-workout analysis (completes acceptance steps 10-13)
-- [ ] Phase 8: pgvector RAG, AI memory
+- [x] Phase 8 (part): pgvector RAG over a curated, cited knowledge base (`knowledge_base/`), local embeddings, `/ai/knowledge/*` endpoints, AI Coach question screen
+- [ ] Phase 8 (rest): AI memory (view, edit, delete), retrieval over the user's own training notes, RAG inside the Phase 6 chat
 - [ ] Phase 9: recovery tracking, weekly reports, natural-language logging
 - [ ] Phase 10: rate limiting, production Docker images, deployment
 
