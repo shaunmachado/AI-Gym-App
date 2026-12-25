@@ -21,6 +21,18 @@ export function setAccessToken(token: string | null) {
   accessToken = token
 }
 
+// Told when the session ends without the user signing out.
+const sessionEndListeners = new Set<() => void>()
+
+/** Run `listener` whenever the session ends by itself: the server no longer renews it (it ran out, or it
+ * was signed out or revoked somewhere else). Returns the function that stops telling it. */
+export function onSessionEnd(listener: () => void): () => void {
+  sessionEndListeners.add(listener)
+  return () => {
+    sessionEndListeners.delete(listener)
+  }
+}
+
 async function errorFrom(response: Response): Promise<ApiError> {
   let message = response.statusText || 'Request failed'
   try {
@@ -39,6 +51,9 @@ export function refreshSession(): Promise<boolean> {
     .then(async (response) => {
       if (!response.ok) {
         setAccessToken(null)
+        // 401 is the server refusing the refresh cookie: the session is over. Any other answer (the server
+        // is down or restarting) says nothing about the session, which may well be renewed a moment later.
+        if (response.status === 401) sessionEndListeners.forEach((listener) => listener())
         return false
       }
       setAccessToken(((await response.json()) as TokenResponse).access_token)

@@ -64,6 +64,12 @@ Shapes are in `backend/app/schemas/nutrition_library.py`; models in
   the user's recipes, `source` `recipe`). `is_custom` stays true only for hand-entered foods.
   The food of an archived recipe, which is only ever returned inside an ingredient or a
   saved-meal item, keeps its `recipe_id`.
+- `FoodRead` gains `archived`: true when the food was deleted (its row has `archived_at` set),
+  false otherwise. It is always present. Archived foods are never returned by search, barcode
+  lookup or `GET /foods/{id}`, so there it is always false. It can be true only where a food is
+  returned as it is now, archived or not: inside a recipe ingredient or a saved-meal item
+  (`PortionRead.food`). A deleted hand-entered food and the food of an archived recipe both
+  have it true there.
 - `GET /foods` gains `scope`: `all` (default, unchanged: search over the user's foods, recipes
   and cached Open Food Facts foods; without `q`, recently logged foods), `saved`, `custom`,
   `recipes`. With a scope other than `all`, an empty `q` lists everything in the scope by name,
@@ -104,7 +110,10 @@ An archived recipe is one whose food is archived.
   same as for logging (404 unknown food, 422 otherwise). A recipe cannot contain itself (422);
   other recipes are allowed as ingredients. On `PUT`, a food that has since been archived is
   still accepted if the recipe already has it as an ingredient; its snapshot is rebuilt from
-  the values it was archived with.
+  the values it was archived with. Its portion has to fit those values like any other: servings
+  of a food that was archived without a serving size are a 422. The ingredient's stored
+  `amount`, sent in the food's basis unit, is the same portion and is accepted, as long as the
+  food still has the snapshot's basis and the amount is at most 10000, the largest `quantity`.
 - Each ingredient stores a snapshot: the food's name, brand, basis and serving size, the amount,
   and the nutrient totals for that amount (worked out as for a log entry). The recipe does not
   change when an ingredient's food is edited later; saving the recipe again rebuilds all
@@ -129,7 +138,8 @@ An archived recipe is one whose food is archived.
   up to 0.06 for a 1000 g serving of a dish with 50 kcal per 100 g, and up to 0.51 for a 10000 g
   serving, the largest there is, of a dish with 5 kcal per 100 g.
 - `PortionRead` on an ingredient: the snapshot values, plus `food` (the food as it is now,
-  archived or not) and `available` (the food still exists and is not archived).
+  archived or not) and `available` (the food still exists and is not archived). When the food
+  was deleted, `food.archived` is true and `available` is false; the snapshot values stay.
 
 ### Saved meals
 
@@ -139,6 +149,10 @@ A saved meal is a list of foods and portions. Items are references, not snapshot
   `brand`, `basis` and `serving_size` are the food's too. An item whose food was archived, has
   no calories, or no longer fits its unit (basis changed, serving size removed) has `available`
   false, null `amount` and null nutrients, and is left out of `totals`.
+- `PortionRead` on an item: `food` is the food as it is now, archived or not. When the food was
+  deleted, `food.archived` is true and `available` is false. `food.archived` does not depend on
+  why else the item is unavailable: an item in servings whose food lost its serving size has it
+  false, and true once that food is deleted.
 - `totals` adds the available items up as a recipe's totals do: a nutrient none of them has is
   null (all of them when no item is available); otherwise missing values count as 0.
 - `POST`/`PUT` validate every item like a log entry (404 unknown food, 422 otherwise). On `PUT`,

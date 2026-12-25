@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { api, ApiError, request, setAccessToken } from './api'
+import { api, ApiError, onSessionEnd, request, setAccessToken } from './api'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -35,5 +35,44 @@ describe('api client', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(401)
     expect((error as ApiError).message).toBe('Incorrect email or password')
+  })
+
+  it('says that the session has ended when the server refuses to renew it, and only then', async () => {
+    const ended = vi.fn()
+    const stop = onSessionEnd(ended)
+    const expired = () => json(401, { detail: 'Token expired' })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+
+    // The server is restarting, or cannot be reached: the request fails, and the session may still be good.
+    setAccessToken('expired')
+    fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(json(503, { detail: 'Service unavailable' }))
+    await expect(request('/users/me')).rejects.toMatchObject({ status: 401 })
+    setAccessToken('expired')
+    fetchMock.mockResolvedValueOnce(expired()).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(request('/users/me')).rejects.toMatchObject({ status: 401 })
+    expect(ended).not.toHaveBeenCalled()
+
+    // A renewed session has not ended.
+    setAccessToken('expired')
+    fetchMock
+      .mockResolvedValueOnce(expired())
+      .mockResolvedValueOnce(json(200, { access_token: 'fresh', token_type: 'bearer', expires_in: 900 }))
+      .mockResolvedValueOnce(json(200, { id: 1 }))
+    await expect(request('/users/me')).resolves.toEqual({ id: 1 })
+    expect(ended).not.toHaveBeenCalled()
+
+    // The refresh cookie is no longer taken: the session is over.
+    fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(json(401, { detail: 'Refresh token expired' }))
+    await expect(request('/users/me')).rejects.toMatchObject({ status: 401, message: 'Token expired' })
+    expect(ended).toHaveBeenCalledTimes(1)
+
+    // Signing out is not the session ending by itself, and a listener that was stopped hears nothing more.
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await api.logout()
+    expect(ended).toHaveBeenCalledTimes(1)
+    stop()
+    fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(json(401, { detail: 'Refresh token expired' }))
+    await expect(request('/users/me')).rejects.toMatchObject({ status: 401 })
+    expect(ended).toHaveBeenCalledTimes(1)
   })
 })

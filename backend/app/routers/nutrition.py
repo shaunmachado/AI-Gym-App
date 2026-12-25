@@ -66,6 +66,7 @@ def food_read(food: Food, marks: FoodMarks) -> FoodRead:
         complete=all(getattr(food, n) is not None for n in ("energy_kcal", "protein_g", "carbs_g", "fat_g")),
         is_saved=food.id in marks.saved,
         recipe_id=marks.recipe_ids.get(food.id),
+        archived=food.archived_at is not None,
     )
 
 

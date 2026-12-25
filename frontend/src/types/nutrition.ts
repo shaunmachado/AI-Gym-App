@@ -37,6 +37,9 @@ export interface Food {
   is_saved: boolean
   /** Set when the food is one of the user's recipes (source 'recipe'). */
   recipe_id: number | null
+  /** The food was deleted. Search, barcode lookup and `GET /foods/{id}` never return such a food, so it is
+   * only ever true on the food inside a recipe ingredient or a saved-meal item, and on a deleted recipe's food. */
+  archived: boolean
 }
 
 /** Per-100 values entered by hand; calories are required. */
@@ -136,7 +139,7 @@ export interface PortionIn {
 export interface PortionItem {
   id: number
   food_id: number | null
-  /** The food as it is now, archived or not; null when it no longer exists. */
+  /** The food as it is now, deleted (`archived`) or not; null when it no longer exists. */
   food: Food | null
   food_name: string
   brand: string | null

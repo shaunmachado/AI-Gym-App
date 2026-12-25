@@ -632,7 +632,7 @@ describe('Edit recipe', () => {
   })
 
   it('flags an ingredient whose food was deleted and keeps it unless it is removed', async () => {
-    const deleted = makePortionItem({ available: false })
+    const deleted = makePortionItem({ available: false, food: makeFood({ archived: true }) })
     vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(makeRecipe({ ingredients: [deleted, milkItem] }))
     const update = vi.spyOn(nutritionApi, 'updateRecipe').mockResolvedValue(recipe)
     renderEditor('/nutrition/recipes/3')
@@ -657,7 +657,8 @@ describe('Edit recipe', () => {
   })
 
   it('leaves a removed deleted ingredient out of the saved list', async () => {
-    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(makeRecipe({ ingredients: [makePortionItem({ available: false }), milkItem] }))
+    const deleted = makePortionItem({ available: false, food: makeFood({ archived: true }) })
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(makeRecipe({ ingredients: [deleted, milkItem] }))
     const update = vi.spyOn(nutritionApi, 'updateRecipe').mockResolvedValue(recipe)
     renderEditor('/nutrition/recipes/3')
 
@@ -695,6 +696,107 @@ describe('Edit recipe', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
     expect(update).toHaveBeenCalledWith(3, expect.objectContaining({ ingredients: [{ food_id: 7, quantity: 50, unit: 'g' }] }))
+  })
+
+  it('keeps and counts a deleted ingredient that lost its serving size, with the amount the recipe has stored', async () => {
+    // Granola lost its serving size and was deleted after that. The recipe has stored 2 servings of 45 g, 90 g.
+    // Saving works the ingredient out again from the food as it was deleted, without a serving size, so the
+    // API would refuse "2 servings": the row is the stored 90 g instead.
+    const lostServing = makePortionItem({
+      available: false,
+      food: makeFood({ archived: true, serving_size: null, serving_label: null }),
+      serving_size: 45,
+      quantity: 2,
+      unit: 'serving',
+      amount: 90,
+      nutrients: makeNutrients({ energy_kcal: 405, protein_g: 9, carbs_g: 54, fat_g: 16.2, sugar_g: 18 }),
+    })
+    const deletedRecipe = makePortionItem({
+      id: 6,
+      available: false,
+      food: makeFood({ id: 31, source: 'recipe', name: 'Pesto', brand: null, recipe_id: 9, archived: true }),
+    })
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(makeRecipe({ ingredients: [lostServing, deletedRecipe] }))
+    const update = vi.spyOn(nutritionApi, 'updateRecipe').mockResolvedValue(recipe)
+    renderEditor('/nutrition/recipes/3')
+
+    const list = within(await screen.findByRole('region', { name: 'Ingredients' }))
+    const [first, second] = list.getAllByRole('listitem')
+    expect(within(first).getByText('90 g · 405 kcal · Crunchy Co')).toBeInTheDocument()
+    expect(within(first).getByText('This food was deleted. It stays in the recipe until you remove it.')).toBeInTheDocument()
+    expect(within(second).getByText('This recipe was deleted. It stays in the recipe until you remove it.')).toBeInTheDocument()
+    // Both count: 405 + 450 kcal, 90 g + 100 g.
+    expect(whole().getByText('855')).toBeInTheDocument()
+    expect(whole().getByText('190 g in total')).toBeInTheDocument()
+    // The user changed nothing, so nothing is kept as unsaved work.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+
+    // The portion sheet opens on the amount the recipe has.
+    await userEvent.click(within(first).getByRole('button', { name: 'Change the portion of Granola' }))
+    const dialog = screen.getByRole('dialog', { name: 'Portion of Granola' })
+    expect(within(dialog).getByLabelText('Quantity (g)')).toHaveValue('90')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    // Nothing has to be put right first: a save goes through, with the portion in the unit the API takes.
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    expect(screen.queryByText('Change or remove the marked ingredients before saving.')).not.toBeInTheDocument()
+    expect(update).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        ingredients: [
+          { food_id: 7, quantity: 90, unit: 'g' },
+          { food_id: 31, quantity: 100, unit: 'g' },
+        ],
+      }),
+    )
+  })
+
+  it('asks for a new portion of a deleted ingredient when what the recipe has stored cannot stand in for it', async () => {
+    // Granola was changed from g to ml and lost its serving size before it was deleted. The 90 g the recipe has
+    // stored say nothing about ml, so the portion has to be given again.
+    const otherBasis = makePortionItem({
+      available: false,
+      food: makeFood({ archived: true, basis: 'ml', serving_size: null, serving_label: null }),
+      basis: 'g',
+      serving_size: 45,
+      quantity: 2,
+      unit: 'serving',
+      amount: 90,
+    })
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(makeRecipe({ ingredients: [otherBasis, milkItem] }))
+    const update = vi.spyOn(nutritionApi, 'updateRecipe').mockResolvedValue(recipe)
+    renderEditor('/nutrition/recipes/3')
+
+    const list = within(await screen.findByRole('region', { name: 'Ingredients' }))
+    const [first] = list.getAllByRole('listitem')
+    // The row says that the food was deleted: its serving size cannot be put back, only the portion can change.
+    expect(within(first).getByText('This food was deleted and no longer has a serving size. Change the portion.')).toBeInTheDocument()
+    // Only the milk can be worked out so far.
+    expect(whole().getByText('92')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    expect(screen.getByText('Change or remove the marked ingredients before saving.')).toHaveAttribute('role', 'alert')
+    expect(update).not.toHaveBeenCalled()
+
+    await userEvent.click(within(first).getByRole('button', { name: 'Change the portion of Granola' }))
+    const dialog = screen.getByRole('dialog', { name: 'Portion of Granola' })
+    expect(within(dialog).getByLabelText('Quantity (ml)')).toHaveValue('100')
+    await userEvent.click(within(dialog).getByRole('button', { name: '250 ml' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Update portion' }))
+    // With a portion that fits it is a deleted food like any other: it stays, and it counts (1125 + 92 kcal).
+    expect(within(first).getByText('This food was deleted. It stays in the recipe until you remove it.')).toBeInTheDocument()
+    expect(whole().getByText('1217')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    expect(update).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        ingredients: [
+          { food_id: 7, quantity: 250, unit: 'ml' },
+          { food_id: 8, quantity: 200, unit: 'ml' },
+        ],
+      }),
+    )
   })
 
   it('deletes the recipe only after the confirm step', async () => {

@@ -76,6 +76,9 @@ class FoodRead(BaseModel):
     complete: bool = Field(description="Calories, protein, carbs and fat are all known")
     is_saved: bool = Field(default=False, description="The user starred this food")
     recipe_id: int | None = Field(default=None, description="Set when the food is one of the user's recipes")
+    archived: bool = Field(
+        description="The food was deleted. Only ever true on the food of a recipe ingredient or a saved-meal item"
+    )
 
 
 class FoodCreate(BaseModel):

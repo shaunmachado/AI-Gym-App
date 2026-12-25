@@ -15,9 +15,7 @@ import {
   draftRows,
   draftTotals,
   draftsFromRows,
-  foodsToCheck,
   isPortionRows,
-  itemProblem,
   portionListId,
   toPortionsIn,
 } from '../../components/nutrition/library/portions'
@@ -46,28 +44,12 @@ export default function MealEditorPage() {
   )
 }
 
-/** Which of the foods that need checking (`foodsToCheck`) were deleted. The API says that an item cannot
- * be logged, not why. A deleted food is not found any more, so asking for the food tells: without this a
- * deleted food that also lost its unit would be shown as something to fix, and count once it was "fixed",
- * while the API keeps skipping it. When asking fails, what the food itself shows is the best that is known. */
-async function deletedFoods(savedMeal: SavedMeal): Promise<number[]> {
-  const found = await Promise.all(
-    foodsToCheck(savedMeal.items).map((foodId) =>
-      nutritionApi.food(foodId).then(
-        () => [],
-        (err) => (err instanceof ApiError && err.status === 404 ? [foodId] : []),
-      ),
-    ),
-  )
-  return found.flat()
-}
-
 function StoredMeal({ id }: { id: string }) {
   const mealId = /^\d+$/.test(id) ? Number(id) : null
-  const load = useCallback(async () => {
-    const savedMeal = mealId == null ? null : await nutritionApi.savedMeal(mealId).catch(nullWhenMissing)
-    return savedMeal && { savedMeal, deleted: await deletedFoods(savedMeal) }
-  }, [mealId])
+  const load = useCallback(
+    () => (mealId == null ? Promise.resolve(null) : nutritionApi.savedMeal(mealId).catch(nullWhenMissing)),
+    [mealId],
+  )
   const { data, error, loading } = useLoad(id, load)
 
   if (error) return <ErrorText>{error}</ErrorText>
@@ -75,13 +57,7 @@ function StoredMeal({ id }: { id: string }) {
   if (!data) {
     return <EditorNotFound message="This meal was not found. It may have been deleted." tab="meals" backText="Go to your saved meals" />
   }
-  return <MealForm savedMeal={data.savedMeal} deleted={data.deleted} />
-}
-
-interface MealFormProps {
-  savedMeal?: SavedMeal
-  /** Foods of the meal that are known to be deleted (`deletedFoods`). */
-  deleted?: number[]
+  return <MealForm savedMeal={data} />
 }
 
 /** The form as a text field and rows: what is kept while it is not saved (editorDraft.ts). */
@@ -96,27 +72,23 @@ const isFormValues = (value: unknown): value is MealFormValues => {
 }
 
 /** The form as the editor shows it when nothing was kept: the meal, or an empty form. */
-const startValues = ({ savedMeal, deleted = [] }: MealFormProps): MealFormValues => ({
+const startValues = (savedMeal?: SavedMeal): MealFormValues => ({
   name: savedMeal?.name ?? '',
-  // An item is marked as deleted when nothing else explains why it cannot be logged, or when its food was asked for and is not there.
-  rows: draftRows(
-    (savedMeal?.items ?? []).map((item) =>
-      draftFromItem(item, itemProblem(item) === 'archived' || (!item.available && item.food != null && deleted.includes(item.food.id))),
-    ),
-  ),
+  // Each row has its food as it is now, which says itself whether it was deleted: such a food stays in the
+  // meal, out of the total, and is skipped when the meal is logged.
+  rows: draftRows((savedMeal?.items ?? []).map((item) => draftFromItem(item))),
 })
 
-function MealForm(props: MealFormProps) {
+function MealForm({ savedMeal }: { savedMeal?: SavedMeal }) {
   // "Start over" and "Discard changes" give a new copy of the form, which finds nothing kept.
   const [copy, setCopy] = useState(0)
-  return <MealFields key={copy} {...props} onDiscard={() => setCopy((current) => current + 1)} />
+  return <MealFields key={copy} savedMeal={savedMeal} onDiscard={() => setCopy((current) => current + 1)} />
 }
 
-function MealFields({ onDiscard, ...props }: MealFormProps & { onDiscard: () => void }) {
-  const { savedMeal } = props
+function MealFields({ savedMeal, onDiscard }: { savedMeal?: SavedMeal; onDiscard: () => void }) {
   const leave = useLeaveEditor('meals')
   const draft = useEditorDraft(`meal:${savedMeal?.id ?? 'new'}`, savedMeal?.updated_at ?? null, isFormValues)
-  const [start] = useState(() => startValues(props))
+  const [start] = useState(() => startValues(savedMeal))
   const [startJson] = useState(() => JSON.stringify(start))
   const opened = draft.kept ?? start
   const [name, setName] = useState(opened.name)

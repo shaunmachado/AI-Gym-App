@@ -12,14 +12,18 @@ const ERROR_SHOWN_MS = 6000
  * new state once the API has confirmed it. Taps while a call is running are ignored.
  * `onToggle` is for a parent that keeps the food and hands it on (a row that can be picked, a step
  * that can be left and come back to): it gets the new state at the tap, and the old one again if the
- * API refuses, also when this button has left the screen by then. */
+ * API refuses, also when this button has left the screen by then.
+ * `label` is what the button calls the food: in a list, the row's name from `foodRows`, which tells rows
+ * with the same name apart. */
 export function StarButton({
   food,
+  label = nameWithBrand(food),
   onChange,
   onToggle,
   className = '',
 }: {
   food: Food
+  label?: string
   onChange?: (saved: boolean) => void
   onToggle?: (saved: boolean) => void
   className?: string
@@ -73,7 +77,7 @@ export function StarButton({
         onClick={toggle}
         aria-pressed={saved}
         aria-busy={busy}
-        aria-label={saved ? `Remove ${nameWithBrand(food)} from saved` : `Save ${nameWithBrand(food)}`}
+        aria-label={saved ? `Remove ${label} from saved` : `Save ${label}`}
         className={`grid h-11 w-11 place-items-center rounded-lg hover:bg-surface-2 ${saved ? 'text-amber-400' : 'text-muted'} ${
           busy ? 'animate-pulse' : ''
         }`}

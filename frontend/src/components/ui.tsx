@@ -136,8 +136,9 @@ export function Sheet({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
-          {/* A long name without spaces cannot wrap: cut off, it leaves Close on the screen. */}
-          <h2 className="min-w-0 truncate font-semibold">{title}</h2>
+          {/* The title is often the only place a name is shown ("Edit <food>"), so it gets two lines before it is
+              cut off. It may shrink, and a long word without spaces breaks, which leaves Close on the screen. */}
+          <h2 className="line-clamp-2 min-w-0 font-semibold break-words">{title}</h2>
           <button onClick={onClose} className="shrink-0 rounded-lg px-2 py-1 text-sm text-muted hover:bg-surface-2">
             Close
           </button>

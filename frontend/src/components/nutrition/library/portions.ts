@@ -1,5 +1,15 @@
 import type { Food, Nutrients, NutritionBasis, PortionIn, PortionItem, PortionUnit, SavedMeal } from '../../../types/nutrition'
-import { NUTRIENT_KEYS, emptyNutrients, fmt1, fmtKcal, formatPortion, portionAmount, round, scaleNutrients } from '../portion'
+import {
+  MAX_QUANTITY,
+  NUTRIENT_KEYS,
+  emptyNutrients,
+  fmt1,
+  fmtKcal,
+  formatPortion,
+  portionAmount,
+  round,
+  scaleNutrients,
+} from '../portion'
 
 // Shared by the recipe and saved-meal screens: the list of foods and portions while it is being
 // edited, and the same totals maths as the API (docs/nutrition-api.md), so previews match what gets saved.
@@ -17,14 +27,13 @@ export const MAX_PORTIONS = 50
 export interface PortionDraft {
   /** Identity of the row, stable while the list is edited. */
   key: number
-  /** The food as it is now; null when it no longer exists. */
+  /** The food as it is now; null when it no longer exists. A food that was deleted after it was added says
+   * so itself (`archived`). The API still accepts it on a list that already has it. */
   food: Food | null
   name: string
   brand: string | null
   quantity: number
   unit: PortionUnit
-  /** The food was deleted after it was added. The API still accepts it on a list that already has it. */
-  archived: boolean
 }
 
 let lastKey = 0
@@ -36,10 +45,9 @@ export const draftFromFood = (food: Food, quantity: number, unit: PortionUnit): 
   brand: food.brand,
   quantity,
   unit,
-  archived: false,
 })
 
-export const draftFromItem = (item: PortionItem, archived: boolean): PortionDraft => ({
+export const draftFromItem = (item: PortionItem): PortionDraft => ({
   key: ++lastKey,
   food: item.food,
   // Saving works every row out again from the food as it is now, so that is what the row shows.
@@ -47,14 +55,29 @@ export const draftFromItem = (item: PortionItem, archived: boolean): PortionDraf
   brand: item.food ? item.food.brand : item.brand,
   quantity: item.quantity,
   unit: item.unit,
-  archived,
 })
+
+/** A recipe's ingredient as a row: the portion it was saved with, with one exception. A food can lose its
+ * serving size and be deleted after that. Saving works a deleted ingredient out again from the food as it was
+ * deleted, so the API would refuse "2 servings" of it, and no serving size can be given back to a deleted
+ * food. What the recipe has stored for the ingredient is its amount in g or ml. While the food is still
+ * measured in that unit, the API takes that amount, so the row is that amount: the ingredient stays in the
+ * recipe and counts, with nothing for the user to put right. */
+export function draftFromIngredient(item: PortionItem): PortionDraft {
+  const draft = draftFromItem(item)
+  const { food, amount } = item
+  if (!food?.archived || portionAmount(food, item.quantity, item.unit) != null) return draft
+  // Not when the amount is in another unit than the food has now, or more than the API takes as a quantity:
+  // the row then asks for a new portion (`draftProblem`).
+  const fits = amount != null && item.basis === food.basis && amount > 0 && amount <= MAX_QUANTITY
+  return fits ? { ...draft, quantity: amount, unit: food.basis } : draft
+}
 
 /** A row without its key, as it is kept in an editor's unsaved draft (editorDraft.ts). */
 export type PortionRow = Omit<PortionDraft, 'key'>
 
 export const draftRows = (drafts: PortionDraft[]): PortionRow[] =>
-  drafts.map(({ food, name, brand, quantity, unit, archived }) => ({ food, name, brand, quantity, unit, archived }))
+  drafts.map(({ food, name, brand, quantity, unit }) => ({ food, name, brand, quantity, unit }))
 
 /** Rows that were kept, as rows of the list again. Their keys are new: keys only last as long as the page. */
 export const draftsFromRows = (rows: PortionRow[]): PortionDraft[] => rows.map((row) => ({ ...row, key: ++lastKey }))
@@ -73,18 +96,24 @@ export function isPortionRows(value: unknown): value is PortionRow[] {
         (row.brand === null || typeof row.brand === 'string') &&
         typeof row.quantity === 'number' &&
         (row.unit === 'g' || row.unit === 'ml' || row.unit === 'serving') &&
-        typeof row.archived === 'boolean' &&
         (row.food === null ||
           (isObject(row.food) &&
             typeof row.food.id === 'number' &&
             typeof row.food.name === 'string' &&
             (row.food.basis === 'g' || row.food.basis === 'ml') &&
+            // Whether the food was deleted decides what the row may do, so a food that does not say is not taken.
+            typeof row.food.archived === 'boolean' &&
             isObject(row.food.per_100))),
     )
   )
 }
 
-export type PortionProblem = 'gone' | 'no-calories' | 'unit' | 'archived'
+/** What can be wrong with a row. `gone`: its food no longer exists. `archived`: its food was deleted. */
+export type PortionProblem = 'gone' | 'archived' | 'no-calories' | 'unit'
+
+/** What can be wrong with a saved-meal item: the same, or `unavailable` when the API will not log it for
+ * a reason its food does not show (the portion comes out too small or too large to store). */
+export type ItemProblem = PortionProblem | 'unavailable'
 
 interface Portion {
   food: Food | null
@@ -92,44 +121,57 @@ interface Portion {
   unit: PortionUnit
 }
 
-/** What is wrong with a portion as its food is now, or null. `archived`: the food is known to be deleted. */
-export function portionProblem(portion: Portion, archived: boolean): PortionProblem | null {
-  if (!portion.food) return 'gone'
-  if (portion.food.per_100.energy_kcal == null) return 'no-calories'
-  if (portionAmount(portion.food, portion.quantity, portion.unit) == null) return 'unit'
-  return archived ? 'archived' : null
+/** Why this much of a food cannot be worked out from the food as it is now, or null when it can. */
+function fitProblem(food: Food, portion: Portion): 'no-calories' | 'unit' | null {
+  if (food.per_100.energy_kcal == null) return 'no-calories'
+  if (portionAmount(food, portion.quantity, portion.unit) == null) return 'unit'
+  return null
 }
 
-/** Why a saved-meal item cannot be logged. The API only says that it cannot, so the reason is read from its food. */
-export const itemProblem = (item: PortionItem): PortionProblem | null => (item.available ? null : portionProblem(item, true))
+/** Why a saved-meal item cannot be logged, or null when it can. The API only says that it cannot, so the
+ * reason is read from its food. A food that was deleted is deleted whatever else is wrong with it: it can
+ * have lost its serving size or its calories before it went, and nothing about it is left to fix. */
+export function itemProblem(item: PortionItem): ItemProblem | null {
+  if (item.available) return null
+  if (!item.food) return 'gone'
+  if (item.food.archived) return 'archived'
+  return fitProblem(item.food, item) ?? 'unavailable'
+}
 
-/** The foods of a saved meal's items that cannot be logged for a reason their food shows (no calories,
- * a unit that no longer fits). Such a food can have been deleted as well, which the item does not say. */
-export const foodsToCheck = (items: PortionItem[]): number[] => [
-  ...new Set(items.flatMap((item) => (!item.available && item.food && itemProblem(item) !== 'archived' ? [item.food.id] : []))),
-]
-
-export function problemText(problem: PortionProblem, portion: Portion): string {
+export function problemText(problem: ItemProblem, portion: Portion): string {
   switch (problem) {
     case 'gone':
       return 'This food no longer exists.'
-    case 'no-calories':
-      return 'This food has no calories.'
-    case 'unit':
-      return portion.unit === 'serving' || !portion.food
-        ? 'This food no longer has a serving size.'
-        : `This food is now measured in ${portion.food.basis}, not ${portion.unit}.`
     case 'archived':
       return portion.food?.recipe_id != null ? 'This recipe was deleted.' : 'This food was deleted.'
+    case 'no-calories':
+      return 'This food has no calories.'
+    case 'unit': {
+      const { food, unit } = portion
+      // Only a recipe's row comes here with a deleted food (`draftProblem`). It says so: nothing about such a
+      // food can be put right, only the portion.
+      if (unit === 'serving' || !food) {
+        return food?.archived ? 'This food was deleted and no longer has a serving size.' : 'This food no longer has a serving size.'
+      }
+      return food.archived
+        ? `This food was deleted and is measured in ${food.basis}, not ${unit}.`
+        : `This food is now measured in ${food.basis}, not ${unit}.`
+    }
+    case 'unavailable':
+      return 'This food cannot be logged right now.'
   }
 }
 
-/** What is wrong with a row. A saved meal keeps a deleted food whatever its portion and skips it when
- * the meal is logged, so there a deleted food is only that: nothing about its portion is left to fix.
- * A recipe works a deleted ingredient out again when it is saved, so there the portion has to fit. */
+/** What is wrong with a row, read from its food as it is now. A food that no longer exists is that and
+ * nothing else. A saved meal keeps a deleted food whatever its portion and skips it when the meal is
+ * logged, so there a deleted food is only that too: nothing about its portion is left to fix.
+ * A recipe works a deleted ingredient out again when it is saved, from the values the food was deleted
+ * with, so there the portion still has to fit. A recipe that is opened gives such an ingredient a portion
+ * that fits wherever it can (`draftFromIngredient`). */
 export function draftProblem(draft: PortionDraft, kind: PortionListKind): PortionProblem | null {
-  if (kind === 'meal' && draft.archived && draft.food) return 'archived'
-  return portionProblem(draft, draft.archived)
+  if (!draft.food) return 'gone'
+  if (draft.food.archived && kind === 'meal') return 'archived'
+  return fitProblem(draft.food, draft) ?? (draft.food.archived ? 'archived' : null)
 }
 
 /** A deleted food may stay on the list it is already on; anything else that is wrong has to be fixed first. */

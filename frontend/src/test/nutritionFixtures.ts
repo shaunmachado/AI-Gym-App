@@ -29,6 +29,7 @@ export const makeFood = (overrides: Partial<Food> = {}): Food => ({
   complete: true,
   is_saved: false,
   recipe_id: null,
+  archived: false,
   ...overrides,
 })
 

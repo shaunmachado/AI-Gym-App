@@ -74,6 +74,76 @@ describe('MyFoodsTab', () => {
     expect(screen.getByRole('dialog', { name: 'Delete food?' })).toHaveTextContent('Delete Greek yogurt, Beta?')
   })
 
+  it('tells two foods with the same name and brand apart by their row, in their buttons and in the delete question', async () => {
+    const full = makeCustomFood({ id: 21, name: 'Greek yogurt', brand: null, per_100: makeNutrients({ energy_kcal: 97 }) })
+    const light = makeCustomFood({ id: 22, name: 'Greek yogurt', brand: null, per_100: makeNutrients({ energy_kcal: 59 }) })
+    const search = vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValueOnce([full, soup, light]).mockResolvedValueOnce([full, soup])
+    const remove = vi.spyOn(nutritionApi, 'deleteFood').mockResolvedValue(undefined)
+    renderTab()
+
+    const labels = () =>
+      within(screen.getByRole('list', { name: 'My foods' }))
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'))
+    await list()
+    expect(labels()).toEqual([
+      'Log Greek yogurt, row 1',
+      'Edit Greek yogurt, row 1',
+      'Delete Greek yogurt, row 1',
+      // The soup has its name to itself: it is called what it always was.
+      'Log Lentil soup',
+      'Edit Lentil soup',
+      'Delete Lentil soup',
+      'Log Greek yogurt, row 3',
+      'Edit Greek yogurt, row 3',
+      'Delete Greek yogurt, row 3',
+    ])
+
+    // The question says which of the two it is about, and the one that goes is that one.
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Greek yogurt, row 3' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete food?' })
+    expect(dialog).toHaveTextContent(
+      'Delete Greek yogurt? 2 foods in the list go by this name. This is number 2 of them: row 3, 59 kcal per 100 g. ' +
+        'It leaves your foods and the search. Diary entries you already logged with it are kept.',
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(remove).toHaveBeenCalledExactlyOnceWith(22)
+
+    // One Greek yogurt is left: it goes by its name alone again, and so does the question about it.
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2))
+    const plain = ['Log Greek yogurt', 'Edit Greek yogurt', 'Delete Greek yogurt', 'Log Lentil soup', 'Edit Lentil soup', 'Delete Lentil soup']
+    await waitFor(() => expect(labels()).toEqual(plain))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Greek yogurt' }))
+    expect(screen.getByRole('dialog', { name: 'Delete food?' })).toHaveTextContent(
+      'Delete Greek yogurt? It leaves your foods and the search. Diary entries you already logged with it are kept.',
+    )
+  })
+
+  it('says which of two foods with the same name and the same brand the delete question is about', async () => {
+    const alpha = { name: 'Greek yogurt', brand: 'Alpha', per_100: makeNutrients({ energy_kcal: 61 }) }
+    const first = makeCustomFood({ id: 21, ...alpha, basis: 'ml' })
+    const second = makeCustomFood({ id: 22, ...alpha })
+    const other = makeCustomFood({ id: 23, name: 'Greek yogurt', brand: 'Beta' })
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([first, other, second])
+    renderTab()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Greek yogurt, Alpha, row 1' }))
+    expect(screen.getByRole('dialog', { name: 'Delete food?' })).toHaveTextContent(
+      'Delete Greek yogurt, Alpha? 2 foods in the list go by this name. This is number 1 of them: row 1, 61 kcal per 100 ml. It leaves your foods',
+    )
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    // The one by Beta is the only one called that: nothing is added to its name or to its question.
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Greek yogurt, Beta' }))
+    expect(screen.getByRole('dialog', { name: 'Delete food?' })).toHaveTextContent(
+      'Delete Greek yogurt, Beta? It leaves your foods and the search.',
+    )
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Greek yogurt, Alpha, row 3' }))
+    expect(within(screen.getByRole('dialog', { name: 'Edit food' })).getByLabelText('Calories (kcal)')).toHaveValue('61')
+  })
+
   it('opens the Add food screen on the portion step of the food that is logged', async () => {
     vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([hummus, soup])
     renderTab()

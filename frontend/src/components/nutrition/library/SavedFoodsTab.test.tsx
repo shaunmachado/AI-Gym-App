@@ -62,6 +62,36 @@ describe('SavedFoodsTab', () => {
     ])
   })
 
+  it('tells two foods with the same name and brand apart by their row, and logs the one that was asked for', async () => {
+    // A shop product, the user's own food and a recipe can all be called the same.
+    const shop = makeFood({ id: 21, name: 'Granola', brand: null, is_saved: true })
+    const own = makeCustomFood({ id: 22, name: 'Granola', brand: null, is_saved: true })
+    const branded = makeFood({ id: 23, name: 'Granola', brand: 'Crunchy Co', is_saved: true })
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([shop, branded, own])
+    const unsave = vi.spyOn(nutritionApi, 'unsaveFood').mockResolvedValue(undefined)
+    renderTab()
+
+    const list = await screen.findByRole('list', { name: 'Saved foods' })
+    const labels = () => within(list).getAllByRole('button').map((button) => button.getAttribute('aria-label'))
+    expect(labels()).toEqual([
+      'Log Granola, row 1',
+      'Remove Granola, row 1 from saved',
+      'Log Granola, Crunchy Co',
+      'Remove Granola, Crunchy Co from saved',
+      'Log Granola, row 3',
+      'Remove Granola, row 3 from saved',
+    ])
+
+    // A food that was taken off stays in its row until the list is loaded again, so the names stay as they are.
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Granola, row 3 from saved' }))
+    expect(unsave).toHaveBeenCalledExactlyOnceWith(22)
+    expect(await screen.findByRole('button', { name: 'Save Granola, row 3' })).toHaveAttribute('aria-pressed', 'false')
+    expect(labels()[1]).toBe('Remove Granola, row 1 from saved')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Log Granola, row 3' }))
+    expect(screen.getByRole('heading', { name: 'Add food opened for Granola (22)' })).toBeInTheDocument()
+  })
+
   it('opens the Add food screen on the portion step of the food that is logged', async () => {
     vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola, hummus])
     renderTab()

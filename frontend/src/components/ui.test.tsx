@@ -211,17 +211,27 @@ describe('Sheet', () => {
     expect(closeUnder).not.toHaveBeenCalled()
   })
 
-  it('cuts a long title off so that Close stays on the screen, and keeps the whole title as its name', () => {
-    const name = 'post_workout_protein_shake_with_banana_and_oats_and_a_lot_more'
-    render(
-      <Sheet title={`Log ${name}`} onClose={vi.fn()}>
-        <p>Content</p>
-      </Sheet>,
-    )
-    const dialog = screen.getByRole('dialog', { name: `Log ${name}` })
-    const heading = within(dialog).getByRole('heading', { name: `Log ${name}` })
-    // jsdom has no layout: what can be checked is that the title may shrink and is cut off, and Close may not shrink.
-    expect(heading).toHaveClass('min-w-0', 'truncate')
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('shrink-0')
+  it('lets a long title wrap onto a second line before it is cut off, keeps Close on the screen and the whole title as its name', () => {
+    for (const name of [
+      'Overnight oats with banana, peanut butter, chia seeds and a lot of other things',
+      'post_workout_protein_shake_with_banana_and_oats_and_a_lot_more',
+    ]) {
+      const { unmount } = render(
+        <Sheet title={`Edit ${name}`} onClose={vi.fn()}>
+          <p>Content</p>
+        </Sheet>,
+      )
+      const dialog = screen.getByRole('dialog', { name: `Edit ${name}` })
+      const heading = within(dialog).getByRole('heading', { name: `Edit ${name}` })
+      // The whole title is in the page: only what does not fit on two lines is hidden from sight.
+      expect(heading).toHaveTextContent(`Edit ${name}`)
+      // jsdom has no layout. What can be checked: the title is cut off after two lines and not after one, it
+      // may shrink and a word without spaces may break (or it would push Close off the screen), and Close may not shrink.
+      expect(heading).toHaveClass('line-clamp-2', 'min-w-0', 'break-words')
+      expect(heading).not.toHaveClass('truncate')
+      expect(heading).not.toHaveClass('whitespace-nowrap')
+      expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('shrink-0')
+      unmount()
+    }
   })
 })

@@ -7,7 +7,7 @@ import { ErrorText, SecondaryButton, Sheet } from '../../ui'
 import { ConfirmSheet } from '../ConfirmSheet'
 import { FoodForm } from '../FoodForm'
 import { initialFoodValues } from '../foodValues'
-import { nameWithBrand, per100Label, shortName } from './foodLabel'
+import { type FoodRow, foodRows, per100Label, shortName } from './foodLabel'
 import { LogFoodButton } from './LogFoodButton'
 import { useFoodList } from './useFoodList'
 
@@ -16,6 +16,16 @@ const LIMIT = 100
 const FILTER_FROM = 8
 
 type Overlay = { kind: 'create' } | { kind: 'edit'; food: Food } | { kind: 'delete'; food: Food } | null
+
+/** What the delete question asks. The brand goes along: two foods can have the same name, and this says
+ * which one goes. When the brand is the same too (or neither has one), the food's place and its calories say it. */
+function deleteQuestion(food: Food, same: FoodRow['same']) {
+  const name = `${shortName(food.name)}${food.brand ? `, ${shortName(food.brand)}` : ''}`
+  const which = same
+    ? ` ${same.count} foods in the list go by this name. This is number ${same.place} of them: row ${same.row}, ${per100Label(food)}.`
+    : ''
+  return `Delete ${name}?${which} It leaves your foods and the search. Diary entries you already logged with it are kept.`
+}
 
 /** Library tab: the user's hand-entered foods, with create, edit and delete. */
 export function MyFoodsTab() {
@@ -28,6 +38,7 @@ export function MyFoodsTab() {
   // once the whole list was long enough for the box, the box stays.
   if (!filterShown && !filtering && foods && foods.length >= FILTER_FROM) setFilterShown(true)
 
+  const rows = foodRows(foods ?? [])
   const close = () => setOverlay(null)
   // The list is asked for again after every change (its order and the filter are the API's). Until it
   // is back the old one stays on screen, so a changed or deleted row is put right in it at once: a row
@@ -91,17 +102,17 @@ export function MyFoodsTab() {
       {!!foods?.length && (
         <>
           <ul aria-label="My foods" className="divide-y divide-line rounded-xl border border-line">
-            {foods.map((food) => (
+            {rows.map(({ food, label }) => (
               <li key={food.id} className="flex items-center py-1.5 pr-1 pl-4">
                 <div className="mr-1 min-w-0 flex-1">
                   <p className="truncate font-medium">{food.name}</p>
                   <p className="truncate text-sm text-muted">{[per100Label(food), food.brand].filter(Boolean).join(' · ')}</p>
                 </div>
-                <LogFoodButton food={food} />
+                <LogFoodButton food={food} label={label} />
                 <button
                   type="button"
                   onClick={() => setOverlay({ kind: 'edit', food })}
-                  aria-label={`Edit ${nameWithBrand(food)}`}
+                  aria-label={`Edit ${label}`}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2"
                 >
                   <Pencil size={18} aria-hidden />
@@ -109,7 +120,7 @@ export function MyFoodsTab() {
                 <button
                   type="button"
                   onClick={() => setOverlay({ kind: 'delete', food })}
-                  aria-label={`Delete ${nameWithBrand(food)}`}
+                  aria-label={`Delete ${label}`}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-red-300"
                 >
                   <Trash2 size={18} aria-hidden />
@@ -152,10 +163,7 @@ export function MyFoodsTab() {
       {overlay?.kind === 'delete' && (
         <ConfirmSheet
           title="Delete food?"
-          // The brand goes along: two foods can have the same name, and this says which one goes.
-          message={`Delete ${shortName(overlay.food.name)}${
-            overlay.food.brand ? `, ${shortName(overlay.food.brand)}` : ''
-          }? It leaves your foods and the search. Diary entries you already logged with it are kept.`}
+          message={deleteQuestion(overlay.food, rows.find((row) => row.food.id === overlay.food.id)?.same)}
           confirmLabel="Delete"
           onConfirm={async () => {
             // A food that is already gone (deleted on another device) counts as deleted.

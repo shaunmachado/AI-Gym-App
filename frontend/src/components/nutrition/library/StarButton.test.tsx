@@ -54,6 +54,15 @@ describe('StarButton', () => {
     expect(screen.getByRole('button')).toHaveAccessibleName('Save Greek yogurt')
   })
 
+  it('calls the food what the list it is in calls it, starred or not', () => {
+    const food = makeFood({ name: 'Greek yogurt', brand: 'Alpha' })
+    const { rerender } = render(<StarButton food={food} label="Greek yogurt, Alpha, row 3" />)
+    expect(screen.getByRole('button')).toHaveAccessibleName('Save Greek yogurt, Alpha, row 3')
+
+    rerender(<StarButton food={{ ...food, is_saved: true }} label="Greek yogurt, Alpha, row 3" />)
+    expect(screen.getByRole('button')).toHaveAccessibleName('Remove Greek yogurt, Alpha, row 3 from saved')
+  })
+
   it('tells a parent that keeps the food at the tap, and again if the API refuses', async () => {
     const saving = deferred<Food>()
     vi.spyOn(nutritionApi, 'saveFood').mockReturnValue(saving.promise)

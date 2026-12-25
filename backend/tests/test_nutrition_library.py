@@ -449,6 +449,7 @@ def test_recipe_totals_weight_serving_and_food(client, auth_headers, oats, milk,
         "complete": True,
         "is_saved": False,
         "recipe_id": recipe["id"],
+        "archived": False,
     }
     assert fetch(client, auth_headers, f"/recipes/{recipe['id']}") == recipe
     assert fetch(client, auth_headers, "/recipes") == [recipe]
@@ -877,10 +878,13 @@ def test_deleting_a_recipe_archives_its_food(client, auth_headers, oats):
     item = fetch(client, auth_headers, f"/saved-meals/{meal['id']}")["items"][0]
     assert item["available"] is False and item["food"]["id"] == food["id"]
     assert item["food"]["recipe_id"] == recipe["id"]
+    assert item["food"]["archived"] is True
     result = log_meal(client, auth_headers, meal).json()
     assert result["skipped"] == [{"food_name": "Porridge", "reason": "This recipe was deleted"}]
     ingredient = fetch(client, auth_headers, f"/recipes/{wrap['id']}")["ingredients"][0]
     assert ingredient["available"] is False and ingredient["nutrients"]["energy_kcal"] == 190.0
+    # In the recipe that uses it, the deleted recipe's food is marked archived and keeps its recipe id.
+    assert (ingredient["food"]["archived"], ingredient["food"]["recipe_id"]) == (True, recipe["id"])
     assert fetch(client, auth_headers, f"/foods/{oats['id']}") == oats
 
 
@@ -1226,6 +1230,134 @@ def test_saved_meals_are_listed_by_name_and_deleted(client, auth_headers, oats):
     assert [m["name"] for m in fetch(client, auth_headers, "/saved-meals")] == ["Breakfast", "breakfast", "Zebra cake"]
     assert fetch(client, auth_headers, "/log", date=DAY)["entries"] == entries  # what was logged from it is kept
     assert fetch(client, auth_headers, f"/foods/{oats['id']}") == oats
+
+
+# --- The archived mark ---
+
+
+def test_a_deleted_food_is_marked_archived_inside_a_recipe_and_a_saved_meal(client, auth_headers, oats, milk):
+    oats_and_milk = [portion(oats, 1, "serving"), portion(milk, 100, "ml")]
+    recipe = make_recipe(client, auth_headers, *oats_and_milk)
+    meal = make_meal(client, auth_headers, *oats_and_milk)
+    assert [i["food"]["archived"] for i in recipe["ingredients"] + meal["items"]] == [False] * 4
+    archive_food(client, auth_headers, oats)
+    gone = oats | {"archived": True}  # nothing else about the food changed
+
+    for read in (fetch(client, auth_headers, f"/recipes/{recipe['id']}"), fetch(client, auth_headers, "/recipes")[0]):
+        assert [(i["food"]["archived"], i["available"]) for i in read["ingredients"]] == [(True, False), (False, True)]
+        assert read["ingredients"][0]["food"] == gone
+        assert read["food"]["archived"] is False  # the recipe itself was not deleted
+    for read in (
+        fetch(client, auth_headers, f"/saved-meals/{meal['id']}"),
+        fetch(client, auth_headers, "/saved-meals")[0],
+    ):
+        assert [(i["food"]["archived"], i["available"]) for i in read["items"]] == [(True, False), (False, True)]
+        assert read["items"][0]["food"] == gone
+
+    # Saving either of them again with the deleted food still in it answers the same way.
+    kept = put(client, auth_headers, f"/recipes/{recipe['id']}", recipe_body(*oats_and_milk))
+    assert [i["food"]["archived"] for i in kept["ingredients"]] == [True, False]
+    kept = put(client, auth_headers, f"/saved-meals/{meal['id']}", meal_body(*oats_and_milk))
+    assert [i["food"]["archived"] for i in kept["items"]] == [True, False]
+
+
+def test_archived_tells_a_deleted_food_from_one_that_only_lost_its_serving_size(client, auth_headers, oats):
+    recipe = make_recipe(client, auth_headers, portion(oats, 2, "serving"))
+    meal = make_meal(client, auth_headers, portion(oats, 2, "serving"))
+    edited = patch_food(client, auth_headers, oats, {"serving_size": None})
+
+    def ingredient_now() -> dict:
+        return fetch(client, auth_headers, f"/recipes/{recipe['id']}")["ingredients"][0]
+
+    def item_now() -> dict:
+        return fetch(client, auth_headers, f"/saved-meals/{meal['id']}")["items"][0]
+
+    # Without a serving size the item cannot be logged, and the ingredient keeps the serving it was saved with.
+    ingredient, item = ingredient_now(), item_now()
+    assert (ingredient["available"], ingredient["serving_size"], ingredient["food"]["archived"]) == (True, 40.0, False)
+    assert (item["available"], item["serving_size"], item["food"]["archived"]) == (False, None, False)
+
+    archive_food(client, auth_headers, oats)
+    gone = edited | {"archived": True}
+    # The item was unavailable before, so only its food's `archived` says that the food was deleted.
+    assert item_now() == item | {"food": gone}
+    assert ingredient_now() == ingredient | {"food": gone, "available": False}
+
+
+def test_a_deleted_ingredient_that_lost_its_serving_size_is_kept_by_its_stored_amount(client, auth_headers, oats, milk):
+    """What the recipe editor sends for such an ingredient: the amount the recipe has stored, in the food's unit."""
+    oats_and_milk = [portion(oats, 2, "serving"), portion(milk, 100, "ml")]
+    recipe = make_recipe(client, auth_headers, *oats_and_milk)
+    patch_food(client, auth_headers, oats, {"serving_size": None})
+    archive_food(client, auth_headers, oats)
+    url = f"/recipes/{recipe['id']}"
+    read = fetch(client, auth_headers, url)
+    stored = read["ingredients"][0]
+    assert (stored["quantity"], stored["unit"], stored["amount"], stored["basis"]) == (2.0, "serving", 80.0, "g")
+    assert (stored["serving_size"], stored["food"]["serving_size"], stored["food"]["archived"]) == (40.0, None, True)
+    assert read["totals"] == recipe["totals"]  # the recipe still counts the 80 g it was saved with
+
+    # Saving works the ingredient out again from the food as it was deleted, and that has no serving size.
+    response = client.put(f"{API}{url}", json=recipe_body(*oats_and_milk), headers=auth_headers)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "This food has no serving size; log it in grams or millilitres"
+    assert fetch(client, auth_headers, url) == read
+
+    # The stored amount in the food's own unit is the same portion, and it is accepted.
+    kept = put(client, auth_headers, url, recipe_body(portion(oats, stored["amount"]), portion(milk, 100, "ml")))
+    again = kept["ingredients"][0]
+    assert (again["quantity"], again["unit"], again["amount"]) == (80.0, "g", 80.0)
+    assert again["nutrients"] == stored["nutrients"]
+    assert (again["available"], again["food"]["archived"]) == (False, True)
+    assert kept["totals"] == recipe["totals"] and kept["food"] == recipe["food"]
+
+
+def test_a_food_the_user_can_log_is_never_marked_archived(client, auth_headers, oats, nutella):
+    """Deleted foods are left out wherever foods are made, found, read or listed, so `archived` is false there."""
+    recipe = make_recipe(client, auth_headers, portion(oats, 100), portion(nutella, 15))
+    dish = recipe["food"]
+    old_food = make_food(client, auth_headers, name="Old oats")
+    old_recipe = make_recipe(client, auth_headers, portion(oats, 50), name="Old porridge")
+    for food in (oats, nutella, dish, old_food, old_recipe["food"]):
+        star(client, auth_headers, food)
+        logged(client, auth_headers, food["id"], 10)
+    archive_food(client, auth_headers, old_food)
+    client.delete(f"{API}/recipes/{old_recipe['id']}", headers=auth_headers)  # the searches below show both are gone
+
+    def not_archived(foods: list[dict], *expected: str) -> None:
+        assert [(f["name"], f["archived"]) for f in foods] == [(name, False) for name in expected]
+
+    # A new food, an edited one, a starred one, foods read by id and foods found by barcode.
+    fresh = make_food(client, auth_headers, name="Fresh", barcode="12345678")
+    not_archived([fresh], "Fresh")
+    not_archived([patch_food(client, auth_headers, fresh, {"brand": "Acme"})], "Fresh")
+    not_archived([star(client, auth_headers, fresh)], "Fresh")
+    by_id = [fetch(client, auth_headers, f"/foods/{food['id']}") for food in (fresh, nutella, dish)]
+    not_archived(by_id, "Fresh", "Nutella", "Porridge")
+    not_archived([scan(client, auth_headers, code) for code in ("12345678", NUTELLA_CODE)], "Fresh", "Nutella")
+
+    # Search in every scope: the two deleted foods are in none of them.
+    not_archived(fetch(client, auth_headers, "/foods", q="o"), "Oats", "Porridge", "Nutella")
+    not_archived(fetch(client, auth_headers, "/foods"), "Porridge", "Nutella", "Oats")  # recently logged
+    not_archived(fetch(client, auth_headers, "/foods", scope="saved"), "Fresh", "Nutella", "Oats", "Porridge")
+    not_archived(fetch(client, auth_headers, "/foods", scope="custom"), "Fresh", "Oats")
+    not_archived(fetch(client, auth_headers, "/foods", scope="recipes"), "Porridge")
+
+    # A recipe's own food, and the foods inside a recipe and a saved meal.
+    meal = make_meal(client, auth_headers, portion(dish, 1, "serving"), portion(oats, 10))
+    for read in (
+        recipe,
+        fetch(client, auth_headers, f"/recipes/{recipe['id']}"),
+        fetch(client, auth_headers, "/recipes")[0],
+    ):
+        not_archived([read["food"]], "Porridge")
+        not_archived([i["food"] for i in read["ingredients"]], "Oats", "Nutella")
+    for read in (
+        meal,
+        fetch(client, auth_headers, f"/saved-meals/{meal['id']}"),
+        fetch(client, auth_headers, "/saved-meals")[0],
+    ):
+        not_archived([i["food"] for i in read["items"]], "Porridge", "Oats")
 
 
 # --- Ownership, bad input and races ---

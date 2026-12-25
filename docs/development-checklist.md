@@ -86,3 +86,10 @@ Tracks what is built and what is next, by roadmap phase (see Section 13 of the s
 - Barcode lookups are not rate limited per user either. Open Food Facts allows about 15 product reads a minute per IP address; the 30-day cache keeps a single household far below that, but a shared deployment would need a limiter.
 - The sample barcode pictures in `docs/sample-barcodes` were drawn with a one-off script that is not in the repository.
 - Profile endpoints take metric values (`height_cm`, `*_weight_kg`); the frontend converts from the user's display units when the profile screen is built.
+- Food tab, small things left after two review rounds (none loses data):
+  - The phone's Back button with a sheet open (for example an ingredient's portion) leaves the recipe or meal editor instead of closing the sheet. The unsaved draft is kept and offered again.
+  - A logged recipe serving can differ from the recipe's `per_serving` by a few hundredths of a kcal, because the serving is worked out from rounded per-100 values. The bound is in `docs/nutrition-api.md`.
+  - An unsaved recipe draft keeps each ingredient's food as it was when the draft was kept. If that food then loses its serving size and is deleted, the restored row still says "2 servings" and the save is refused until the portion is changed to grams or the draft is discarded.
+  - A deleted recipe ingredient whose stored amount cannot be sent back (the food changed from g to ml before it was deleted, or the amount is above 10000) asks for a new portion before the recipe can be saved again.
+  - When the server refuses to renew a session while the app is open, the screens stay up with every request failing until the next reload.
+  - Two rows with the same name still get identical button names in the Recipes and Meals lists and in the diary (`Edit` and `Delete` of the same food logged twice in one meal). The Saved, My foods and search lists number such rows.

@@ -2,7 +2,7 @@ import { Search } from 'lucide-react'
 import { useState } from 'react'
 import type { Food, FoodScope } from '../../types/nutrition'
 import { SecondaryButton } from '../ui'
-import { foodDetail } from './library/foodLabel'
+import { foodDetail, foodRows } from './library/foodLabel'
 import { StarButton } from './library/StarButton'
 import { useFoodList } from './library/useFoodList'
 import { fmtKcal } from './portion'
@@ -126,7 +126,7 @@ export function FoodSearch({
       )}
       {!!foods?.length && (
         <ul aria-label={heading} className="divide-y divide-line rounded-xl border border-line">
-          {foods.map((food) => (
+          {foodRows(foods).map(({ food, label, same }) => (
             <li key={food.id} className="flex items-center">
               <button
                 type="button"
@@ -141,11 +141,14 @@ export function FoodSearch({
                   {fmtKcal(food.per_100.energy_kcal)} kcal
                   <span className="block text-xs text-muted">per 100 {food.basis}</span>
                 </span>
+                {/* Two rows can show the same name, brand and calories: a screen reader then hears which row this is. */}
+                {same && <span className="sr-only">, row {same.row}</span>}
               </button>
               {/* Next to the pick button, not inside it: starring a food must not pick it. */}
               {/* The row is the starred food from the tap on, not from the API's answer: it can be picked in between. */}
               <StarButton
                 food={food}
+                label={label}
                 onToggle={(saved) => {
                   list.patch(food.id, { is_saved: saved })
                   onStar?.(food.id, saved)

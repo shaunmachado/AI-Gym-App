@@ -49,7 +49,7 @@ const milkItem = makePortionItem({
   nutrients: makeNutrients({ energy_kcal: 92, protein_g: 7, carbs_g: 9.6, fat_g: 3.6 }),
 })
 /** Granola whose food was deleted: it cannot be logged, so it has no amount and no values. */
-const deletedGranola = makePortionItem({ available: false, amount: null, nutrients: makeNutrients() })
+const deletedGranola = makePortionItem({ available: false, food: makeFood({ archived: true }), amount: null, nutrients: makeNutrients() })
 const breakfast = makeSavedMeal({
   items: [makePortionItem(), milkItem],
   totals: makeNutrients({ energy_kcal: 542, protein_g: 17, carbs_g: 69.6, fat_g: 21.6, sugar_g: 20 }),

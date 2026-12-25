@@ -65,6 +65,7 @@ const food = (overrides: Partial<Food> = {}): Food => ({
   is_custom: false,
   is_saved: false,
   recipe_id: null,
+  archived: false,
   complete: true,
   ...overrides,
 })

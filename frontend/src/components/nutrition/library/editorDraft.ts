@@ -4,7 +4,9 @@ import { AuthContext } from '../../../stores/auth-context'
 // What is typed into the recipe or saved-meal editor and not saved yet. Leaving the editor (the phone's
 // Back button, the arrow, the tab bar, a reload) would throw it away, and nothing can stop a Back, so
 // it is kept here instead and put back when the editor is opened again. sessionStorage: it lasts as
-// long as the browser tab and is never sent anywhere.
+// long as the browser tab and is never sent anywhere. It does not outlast the session either: signing
+// out, or a session that ends by itself, drops every draft, and a user who signs in drops the drafts
+// anyone else left behind (`forgetEditorDrafts`).
 
 const PREFIX = 'nutrition-draft:'
 const VERSION = 1
@@ -64,6 +66,22 @@ function openDraft<T>(key: string, base: string | null, isForm: (value: unknown)
       closed = true
       remove()
     },
+  }
+}
+
+/** Drop the drafts of every editor and every user. For when the session ends: what someone typed and did
+ * not save is not left in the browser tab for whoever uses it next. A reload does not end the session.
+ * With `exceptUserId`, that user's drafts stay: for when it is known who the tab belongs to now. */
+export function forgetEditorDrafts(exceptUserId?: number) {
+  const theirs = exceptUserId == null ? null : `${PREFIX}${exceptUserId}:`
+  try {
+    // From the end: removing a key moves the ones after it up.
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index)
+      if (key?.startsWith(PREFIX) && !(theirs && key.startsWith(theirs))) sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Storage is switched off: nothing was kept.
   }
 }
 

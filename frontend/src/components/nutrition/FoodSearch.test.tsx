@@ -141,6 +141,39 @@ describe('FoodSearch', () => {
     expect(within(third).getByRole('button', { name: 'Save Overnight oats' })).toHaveAttribute('aria-pressed', 'false')
   })
 
+  it('tells two results with the same name and brand apart by their row, and leaves the other results as they are', async () => {
+    // Same name, no brand and the same calories: nothing on the row tells them apart.
+    const first = makeCustomFood({ id: 21, name: 'Greek yogurt' })
+    const second = makeCustomFood({ id: 22, name: 'Greek yogurt' })
+    searchByScope({ all: [first, granola, second] })
+    const save = vi.spyOn(nutritionApi, 'saveFood').mockResolvedValue({ ...second, is_saved: true })
+    const { onPick } = renderSearch()
+
+    const rows = within(await screen.findByRole('list', { name: 'Recent foods' })).getAllByRole('listitem')
+    const buttons = rows.map((row) => within(row).getAllByRole('button'))
+    // The star of each row.
+    expect(buttons.map(([, star]) => star.getAttribute('aria-label'))).toEqual([
+      'Save Greek yogurt, row 1',
+      'Save Granola, Crunchy Co',
+      'Save Greek yogurt, row 3',
+    ])
+    // The button that picks the row says what the row shows, and for the two that show the same, which row it is.
+    const [pickFirst, pickGranola, pickSecond] = buttons.map(([pick]) => pick)
+    expect(pickFirst).toHaveAccessibleName(/^Greek yogurt.*450 kcal.*, row 1$/)
+    expect(pickSecond).toHaveAccessibleName(/^Greek yogurt.*450 kcal.*, row 3$/)
+    expect(pickGranola).toHaveAccessibleName(/^Granola.*450 kcal/)
+    expect(pickGranola).not.toHaveAccessibleName(/row/)
+    // The row number is for screen readers only.
+    expect(within(rows[2]).getByText(', row 3')).toHaveClass('sr-only')
+    expect(within(rows[1]).queryByText(/row/)).not.toBeInTheDocument()
+
+    await userEvent.click(within(rows[2]).getByRole('button', { name: 'Save Greek yogurt, row 3' }))
+    expect(save).toHaveBeenCalledExactlyOnceWith(22)
+    expect(await within(rows[2]).findByRole('button', { name: 'Remove Greek yogurt, row 3 from saved' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(within(rows[2]).getByText('Greek yogurt'))
+    expect(onPick).toHaveBeenCalledExactlyOnceWith({ ...second, is_saved: true })
+  })
+
   it('stars a result without picking it, and never puts the star inside the pick button', async () => {
     searchByScope({ all: [granola] })
     const save = vi.spyOn(nutritionApi, 'saveFood').mockResolvedValue(makeFood({ is_saved: true }))

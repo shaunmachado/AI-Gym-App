@@ -124,6 +124,7 @@ def test_lookup_maps_and_caches_the_product(client, auth_headers, off, db):
     assert food["per_100"]["fiber_g"] is None
     assert food["is_custom"] is False and food["complete"] is True
     assert food["is_saved"] is False and food["recipe_id"] is None
+    assert food["archived"] is False
 
     again = scan(client, auth_headers, "3017624010701")
     assert again["id"] == food["id"]
@@ -294,6 +295,7 @@ def test_create_custom_food(client, auth_headers):
     assert food["name"] == "Oats" and food["brand"] is None
     assert food["source"] == "custom" and food["is_custom"] is True and food["complete"] is True
     assert food["is_saved"] is False and food["recipe_id"] is None
+    assert food["archived"] is False
     assert food["serving_size"] == 40.0
     assert food["per_100"] == {
         "energy_kcal": 380.0,
@@ -389,6 +391,7 @@ def test_update_custom_food(client, auth_headers):
     assert updated["serving_size"] is None and updated["serving_label"] == "1 cup (40 g)"
     assert updated["per_100"]["energy_kcal"] == 370.5 and updated["per_100"]["protein_g"] is None
     assert updated["barcode"] == "12345678"
+    assert updated["archived"] is False
 
     other_food = make_food(client, auth_headers, name="Other", barcode="87654321")
     clash = client.patch(f"{API}/foods/{other_food['id']}", json={"barcode": "12345678"}, headers=auth_headers)

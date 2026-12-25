@@ -129,10 +129,13 @@ export function missingCore(per100: Nutrients): string[] {
     .map((key) => NUTRIENT_LABELS[key].toLowerCase())
 }
 
+/** The largest quantity the API takes for a portion, whatever its unit. */
+export const MAX_QUANTITY = 10000
+
 /** Parse a quantity typed by the user; null unless 0 < q <= 10000. */
 export function parseQuantity(text: string): number | null {
   const value = Number(text.replace(',', '.'))
-  if (!text.trim() || !Number.isFinite(value) || value <= 0 || value > 10000) return null
+  if (!text.trim() || !Number.isFinite(value) || value <= 0 || value > MAX_QUANTITY) return null
   return round(value)
 }
 

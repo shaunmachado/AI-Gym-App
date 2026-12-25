@@ -11,7 +11,7 @@ import { PortionListEditor } from '../../components/nutrition/library/PortionLis
 import {
   type PortionRow,
   blocksSave,
-  draftFromItem,
+  draftFromIngredient,
   draftRows,
   draftsFromRows,
   isPortionRows,
@@ -93,8 +93,11 @@ const startValues = (recipe?: Recipe): RecipeFormValues => ({
   servings: recipe ? String(recipe.servings) : '1',
   cookedWeight: recipe?.cooked_weight == null ? '' : String(recipe.cooked_weight),
   notes: recipe?.notes ?? '',
-  // An ingredient the API reports as not available has a food that was deleted (or is gone altogether).
-  rows: draftRows((recipe?.ingredients ?? []).map((item) => draftFromItem(item, !item.available))),
+  // Each row has its food as it is now, which says itself whether it was deleted: such an ingredient stays
+  // in the recipe and still counts, with the values the food was deleted with. When it lost its serving size
+  // before that, its row is the amount the recipe has stored. These rows are what the editor starts from,
+  // so that is not a change of the user's.
+  rows: draftRows((recipe?.ingredients ?? []).map((item) => draftFromIngredient(item))),
 })
 
 function RecipeForm({ recipe }: { recipe?: Recipe }) {

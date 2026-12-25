@@ -40,6 +40,9 @@ const milkItem = makePortionItem({
 /** An item that cannot be logged: no amount and no values, as the API returns it. */
 const unavailable = (overrides: Parameters<typeof makePortionItem>[0] = {}) =>
   makePortionItem({ available: false, amount: null, nutrients: makeNutrients(), ...overrides })
+/** An item whose food was deleted: the API still returns the food, which says so itself. */
+const deleted = (food: Parameters<typeof makeFood>[0] = {}, overrides: Parameters<typeof makePortionItem>[0] = {}) =>
+  unavailable({ food: makeFood({ archived: true, ...food }), ...overrides })
 
 const breakfast = makeSavedMeal({
   items: [makePortionItem({ quantity: 1.5, unit: 'serving', amount: 67.5, nutrients: makeNutrients({ energy_kcal: 303.75 }) }), milkItem],
@@ -49,13 +52,13 @@ const partly = makeSavedMeal({
   id: 6,
   name: 'Late snack',
   items: [
-    unavailable(),
+    deleted(),
     unavailable({ id: 3, food: makeFood({ id: 9, name: 'Protein bar', brand: null, serving_size: null }), quantity: 1, unit: 'serving' }),
     milkItem,
   ],
   totals: makeNutrients({ energy_kcal: 92, protein_g: 7, carbs_g: 9.6, fat_g: 3.6 }),
 })
-const nothingLeft = makeSavedMeal({ id: 7, name: 'Old favourite', items: [unavailable()], totals: makeNutrients() })
+const nothingLeft = makeSavedMeal({ id: 7, name: 'Old favourite', items: [deleted()], totals: makeNutrients() })
 
 describe('Saved meal picker', () => {
   it('lists the saved meals with their totals', async () => {
@@ -148,6 +151,35 @@ describe('Saved meal picker', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onLogged).toHaveBeenCalledTimes(1)
     expect(log).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that a food was deleted whatever else is wrong with it, and never that a food that exists was', async () => {
+    const meal = makeSavedMeal({
+      id: 8,
+      name: 'Leftovers',
+      items: [
+        // Each lost something before it was deleted: its serving size, its unit, its calories.
+        deleted({ id: 9, name: 'Protein bar', serving_size: null, serving_label: null }, { id: 1, quantity: 1, unit: 'serving' }),
+        deleted({ id: 10, name: 'Oat drink', basis: 'ml' }, { id: 2 }),
+        deleted({ id: 11, name: 'Mystery powder', per_100: makeNutrients({ protein_g: 80 }) }, { id: 3 }),
+        deleted({ id: 30, source: 'recipe', name: 'Overnight oats', recipe_id: 3, serving_size: null }, { id: 4, unit: 'serving' }),
+        // This one exists, has calories and fits its unit: the API will not log it for another reason.
+        unavailable({ id: 5, food: makeFood({ id: 12, name: 'Sprinkles', serving_size: 0.4 }), quantity: 0.01, unit: 'serving' }),
+        milkItem,
+      ],
+      totals: makeNutrients({ energy_kcal: 92, protein_g: 7, carbs_g: 9.6, fat_g: 3.6 }),
+    })
+    vi.spyOn(nutritionApi, 'savedMeals').mockResolvedValue([meal])
+    renderPicker()
+
+    await userEvent.click(await screen.findByRole('button', { name: /Leftovers/ }))
+    const items = within(screen.getByRole('list', { name: 'Items in this meal' })).getAllByRole('listitem')
+    for (const item of items.slice(0, 3)) expect(within(item).getByText('Unavailable: This food was deleted.')).toBeInTheDocument()
+    expect(within(items[3]).getByText('Unavailable: This recipe was deleted.')).toBeInTheDocument()
+    expect(within(items[4]).getByText('Unavailable: This food cannot be logged right now.')).toBeInTheDocument()
+    expect(within(items[4]).queryByText(/kcal/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/no longer has a serving size|is now measured in|has no calories/)).not.toBeInTheDocument()
+    expect(screen.getByText('5 items are unavailable and will be skipped.')).toBeInTheDocument()
   })
 
   it('cannot log a meal with no available item and says why', async () => {

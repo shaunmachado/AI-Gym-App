@@ -1,7 +1,7 @@
 import { Star } from 'lucide-react'
 import { Link } from 'react-router'
 import { ErrorText, SecondaryButton } from '../../ui'
-import { foodDetail, per100Label } from './foodLabel'
+import { foodDetail, foodRows, per100Label } from './foodLabel'
 import { ADD_FOOD_URL } from './links'
 import { LogFoodButton } from './LogFoodButton'
 import { StarButton } from './StarButton'
@@ -47,7 +47,7 @@ export function SavedFoodsTab() {
         <>
           <p className="text-sm text-muted">Tap the plus to add a food to today’s diary.</p>
           <ul aria-label="Saved foods" className="divide-y divide-line rounded-xl border border-line">
-            {foods.map((food) => (
+            {foodRows(foods).map(({ food, label }) => (
               <li key={food.id} className="flex items-center gap-1 py-1.5 pr-1 pl-4">
                 {/* An unstarred food stays in place until the list is loaded again, so a slip of the thumb is one tap to undo. */}
                 <div className={`min-w-0 flex-1 ${food.is_saved ? '' : 'opacity-60'}`}>
@@ -58,8 +58,8 @@ export function SavedFoodsTab() {
                     <p className="text-sm text-muted">Removed from saved. Tap the star to keep it.</p>
                   )}
                 </div>
-                <LogFoodButton food={food} />
-                <StarButton food={food} onChange={(saved) => patch(food.id, { is_saved: saved })} />
+                <LogFoodButton food={food} label={label} />
+                <StarButton food={food} label={label} onChange={(saved) => patch(food.id, { is_saved: saved })} />
               </li>
             ))}
           </ul>
