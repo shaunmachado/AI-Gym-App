@@ -1,20 +1,29 @@
 """Queries for foods, the food log and targets.
 
-A user sees shared Open Food Facts foods (no owner) and their own custom foods; archived
-custom foods are hidden from search and barcode lookup.
+A user sees shared Open Food Facts foods (no owner) and their own custom foods and recipes;
+archived foods are hidden from search and barcode lookup.
 """
 
+from collections.abc import Collection
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Food, FoodLogEntry, NutritionTarget
+from app.models import Food, FoodLogEntry, NutritionTarget, Recipe, SavedFood
 from app.models.enums import FoodSource
 from app.models.nutrition import NUTRIENTS
+
+# Ids are 32-bit integers in the database. A request can carry a larger number, which
+# PostgreSQL refuses to compare with an id column, so it is treated as an id of no row.
+MAX_ID = 2**31 - 1
+
+
+def is_id(value: int) -> bool:
+    return 0 < value <= MAX_ID
 
 
 def visible_to(user_id: int) -> ColumnElement[bool]:
@@ -22,11 +31,23 @@ def visible_to(user_id: int) -> ColumnElement[bool]:
 
 
 def get_visible_food(db: Session, user_id: int, food_id: int) -> Food | None:
+    if not is_id(food_id):
+        return None
     return db.scalar(select(Food).where(Food.id == food_id, visible_to(user_id), Food.archived_at.is_(None)))
+
+
+def visible_foods(db: Session, user_id: int, food_ids: Collection[int]) -> dict[int, Food]:
+    """The foods with these ids that the user owns or shares, archived ones included, by id."""
+    ids = {i for i in food_ids if is_id(i)}
+    if not ids:
+        return {}
+    return {f.id: f for f in db.scalars(select(Food).where(Food.id.in_(ids), visible_to(user_id)))}
 
 
 def get_custom_food(db: Session, user_id: int, food_id: int) -> Food | None:
     """One of the user's hand-entered foods. A recipe's food is not one: it changes through its recipe."""
+    if not is_id(food_id):
+        return None
     return db.scalar(
         select(Food).where(
             Food.id == food_id,
@@ -65,18 +86,71 @@ def upsert_shared_food(db: Session, values: dict[str, Any], fetched_at: datetime
     return db.scalar(stmt)
 
 
-def search_foods(db: Session, user_id: int, query: str, limit: int) -> list[Food]:
+def _matches(query: str) -> ColumnElement[bool]:
     pattern = f"%{_escape_like(query)}%"
-    match = or_(Food.name.ilike(pattern, escape="\\"), Food.brand.ilike(pattern, escape="\\"))
+    return or_(Food.name.ilike(pattern, escape="\\"), Food.brand.ilike(pattern, escape="\\"))
+
+
+def search_foods(db: Session, user_id: int, query: str, limit: int) -> list[Food]:
     # The user's own foods first, then names that start with the query, then alphabetical.
     starts = Food.name.ilike(f"{_escape_like(query)}%", escape="\\")
     stmt = (
         select(Food)
-        .where(visible_to(user_id), Food.archived_at.is_(None), match)
+        .where(visible_to(user_id), Food.archived_at.is_(None), _matches(query))
         .order_by(Food.owner_user_id.is_(None), starts.desc(), func.lower(Food.name), Food.id)
         .limit(limit)
     )
     return list(db.scalars(stmt))
+
+
+def _by_name(db: Session, stmt: Select[tuple[Food]], query: str, limit: int) -> list[Food]:
+    """The foods of a library list by name, narrowed to a name or brand match when there is a query."""
+    stmt = stmt.where(Food.archived_at.is_(None))
+    if query:
+        stmt = stmt.where(_matches(query))
+    return list(db.scalars(stmt.order_by(func.lower(Food.name), Food.id).limit(limit)))
+
+
+def own_foods(db: Session, user_id: int, source: FoodSource, query: str, limit: int) -> list[Food]:
+    """The user's hand-entered foods, or their recipes as foods, depending on `source`."""
+    stmt = select(Food).where(Food.owner_user_id == user_id, Food.source == source)
+    return _by_name(db, stmt, query, limit)
+
+
+def saved_foods(db: Session, user_id: int, query: str, limit: int) -> list[Food]:
+    """The foods the user starred."""
+    stmt = (
+        select(Food)
+        .join(SavedFood, SavedFood.food_id == Food.id)
+        .where(SavedFood.user_id == user_id, visible_to(user_id))
+    )
+    return _by_name(db, stmt, query, limit)
+
+
+def saved_food_ids(db: Session, user_id: int, food_ids: Collection[int]) -> set[int]:
+    """Which of these foods the user starred."""
+    if not food_ids:
+        return set()
+    stmt = select(SavedFood.food_id).where(SavedFood.user_id == user_id, SavedFood.food_id.in_(food_ids))
+    return set(db.scalars(stmt))
+
+
+def recipe_ids_by_food(db: Session, user_id: int, food_ids: Collection[int]) -> dict[int, int]:
+    """{food id: recipe id} for those of these foods that are the user's recipes."""
+    if not food_ids:
+        return {}
+    stmt = select(Recipe.food_id, Recipe.id).where(Recipe.user_id == user_id, Recipe.food_id.in_(food_ids))
+    return {food_id: recipe_id for food_id, recipe_id in db.execute(stmt)}
+
+
+def save_food(db: Session, user_id: int, food_id: int) -> None:
+    """Star a food. ON CONFLICT makes a second star, also one racing the first, a no-op."""
+    db.execute(insert(SavedFood).values(user_id=user_id, food_id=food_id).on_conflict_do_nothing())
+
+
+def unsave_food(db: Session, user_id: int, food_id: int) -> None:
+    if is_id(food_id):
+        db.execute(delete(SavedFood).where(SavedFood.user_id == user_id, SavedFood.food_id == food_id))
 
 
 def recent_foods(db: Session, user_id: int, limit: int) -> list[Food]:
@@ -101,6 +175,8 @@ def recent_foods(db: Session, user_id: int, limit: int) -> list[Food]:
 
 
 def get_entry(db: Session, user_id: int, entry_id: int) -> FoodLogEntry | None:
+    if not is_id(entry_id):
+        return None
     return db.scalar(select(FoodLogEntry).where(FoodLogEntry.id == entry_id, FoodLogEntry.user_id == user_id))
 
 

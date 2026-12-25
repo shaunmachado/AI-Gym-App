@@ -1,5 +1,5 @@
-import type { Food, FoodCreate, NutrientKey, NutritionBasis } from '../../types/nutrition'
-import { NUTRIENT_KEYS, round } from './portion'
+import type { Food, FoodCreate, FoodUpdate, NutrientKey, NutritionBasis } from '../../types/nutrition'
+import { NUTRIENT_KEYS, emptyNutrients, round } from './portion'
 
 export interface FoodFormValues {
   name: string
@@ -95,4 +95,11 @@ export function validateFood(values: FoodFormValues): { errors: FoodFormErrors; 
       per_100: { ...per100, energy_kcal: per100.energy_kcal as number },
     },
   }
+}
+
+/** The PATCH body for a food changed in the form. The API keeps whatever a PATCH leaves out, so
+ * everything is sent: a cleared brand, barcode, serving size or serving name goes as null, and
+ * `per_100` names every nutrient because it replaces the whole label. */
+export function foodUpdate(body: FoodCreate): FoodUpdate {
+  return { ...body, per_100: { ...emptyNutrients(), ...body.per_100 } }
 }

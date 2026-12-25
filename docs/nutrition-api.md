@@ -6,7 +6,7 @@ shapes are the Pydantic models in `backend/app/schemas/nutrition.py`.
 | Method | Path | Body / query | Response |
 |---|---|---|---|
 | GET | `/foods/barcode/{barcode}` | barcode: 6 to 14 digits | `FoodRead`. 404 `{"detail": ...}` when no product exists for the code. 503 when Open Food Facts is unreachable or rate-limiting. 422 for a malformed code. The user's own custom food with that barcode wins over the shared Open Food Facts product. |
-| GET | `/foods` | `q` (optional, name or brand), `limit` (1-50, default 20) | `list[FoodRead]`: the user's custom foods and cached Open Food Facts foods. Without `q`: the user's recently logged foods, most recent first. |
+| GET | `/foods` | `q` (optional, name or brand), `limit` (1-100, default 20), `scope` (default `all`, see the food library below) | `list[FoodRead]`: the user's custom foods and recipes and cached Open Food Facts foods. Without `q`: the user's recently logged foods, most recent first. |
 | POST | `/foods` | `FoodCreate` | 201 `FoodRead` (custom food). 409 if the user already has a custom food with that barcode. 422 for a name that is empty or only spaces. |
 | PATCH | `/foods/{id}` | `FoodUpdate` | `FoodRead`. Only the user's own custom foods (404 otherwise). 409 and 422 as for POST. |
 | DELETE | `/foods/{id}` | | 204. Archives the user's custom food: it leaves search and barcode lookup; past log entries keep their snapshot. |
@@ -62,10 +62,13 @@ Shapes are in `backend/app/schemas/nutrition_library.py`; models in
 
 - `FoodRead` gains `is_saved` (the user starred it) and `recipe_id` (set when the food is one of
   the user's recipes, `source` `recipe`). `is_custom` stays true only for hand-entered foods.
+  The food of an archived recipe, which is only ever returned inside an ingredient or a
+  saved-meal item, keeps its `recipe_id`.
 - `GET /foods` gains `scope`: `all` (default, unchanged: search over the user's foods, recipes
   and cached Open Food Facts foods; without `q`, recently logged foods), `saved`, `custom`,
   `recipes`. With a scope other than `all`, an empty `q` lists everything in the scope by name,
-  and `q` filters inside the scope. `limit` may go up to 100. Archived foods are never listed.
+  and `q` filters inside the scope (on name or brand, still by name). `limit` may go up to 100.
+  Archived foods are never listed, starred or not.
 - `PATCH` and `DELETE /foods/{id}` still work only on hand-entered foods. A recipe's food is
   changed through the recipe (404 here).
 
@@ -88,7 +91,7 @@ Shapes are in `backend/app/schemas/nutrition_library.py`; models in
 | POST | `/saved-meals/{id}/log` | `LogSavedMeal` | 201 `LogSavedMealResult`: one log entry per item, in order. |
 
 "A food the user can log" means a shared Open Food Facts food or one of the user's own foods
-or recipes, not archived.
+or recipes, not archived. "By name" means by name without regard to case, then by id.
 
 ### Recipes
 
@@ -100,7 +103,8 @@ An archived recipe is one whose food is archived.
   portion rules above (unit matches the basis, or servings with a serving size). Errors are the
   same as for logging (404 unknown food, 422 otherwise). A recipe cannot contain itself (422);
   other recipes are allowed as ingredients. On `PUT`, a food that has since been archived is
-  still accepted if the recipe already has it as an ingredient.
+  still accepted if the recipe already has it as an ingredient; its snapshot is rebuilt from
+  the values it was archived with.
 - Each ingredient stores a snapshot: the food's name, brand, basis and serving size, the amount,
   and the nutrient totals for that amount (worked out as for a log entry). The recipe does not
   change when an ingredient's food is edited later; saving the recipe again rebuilds all
@@ -112,9 +116,10 @@ An archived recipe is one whose food is archived.
 - The recipe's food: `name` as the recipe, `basis` g, `serving_size = total_weight / servings`,
   `serving_label` "1 serving", `per_100 = totals * 100 / total_weight`; all rounded half up to
   2 decimals.
-- 422 when the serving would be under 0.01 g or over 10000 g, or when a per-100 value would be
-  outside what a hand-entered food allows (900 kcal, 100 g of protein, carbs, fat, fiber, sugar
-  or saturated fat, 100000 mg of sodium): the cooked weight is too low for these ingredients.
+- 422 when the rounded serving would be under 0.01 g or over 10000 g, or when a rounded per-100
+  value would be outside what a hand-entered food allows (900 kcal, 100 g of protein, carbs,
+  fat, fiber, sugar or saturated fat, 100000 mg of sodium): the cooked weight is too low for
+  these ingredients. A refused `PUT` leaves the recipe as it was.
 - `per_serving = totals / servings` (2 decimals). Logging one serving uses the food's per-100
   values and serving size, so it can differ from `per_serving` by a rounding cent.
 - `PortionRead` on an ingredient: the snapshot values, plus `food` (the food as it is now,
@@ -124,14 +129,30 @@ An archived recipe is one whose food is archived.
 
 A saved meal is a list of foods and portions. Items are references, not snapshots:
 
-- Reading a saved meal works each item out from the food's current values. An item whose food
-  was archived, has no calories, or no longer fits its unit (basis changed, serving size
-  removed) has `available` false, null `amount` and null nutrients, and is left out of `totals`.
+- Reading a saved meal works each item out from the food's current values: `food_name`,
+  `brand`, `basis` and `serving_size` are the food's too. An item whose food was archived, has
+  no calories, or no longer fits its unit (basis changed, serving size removed) has `available`
+  false, null `amount` and null nutrients, and is left out of `totals`.
+- `totals` adds the available items up as a recipe's totals do: a nutrient none of them has is
+  null (all of them when no item is available); otherwise missing values count as 0.
 - `POST`/`PUT` validate every item like a log entry (404 unknown food, 422 otherwise). On `PUT`,
-  an item whose food was archived is still accepted if the meal already has that food.
+  an item whose food was archived is still accepted if the meal already has that food, with
+  any portion; it stays unavailable.
+- `POST /saved-meals/from-log` is also a 422 when the slot is empty and when more than 50
+  entries are left, because a saved meal holds up to 50 items.
 - `POST /saved-meals/{id}/log` creates a normal log entry for each available item, in one
-  transaction, on the given day and meal slot. Unavailable items are skipped and listed in
-  `skipped` with a reason. 422 when no item can be logged.
+  transaction, on the given day and meal slot: the same entry `POST /log` makes for that food
+  and portion. Unavailable items are skipped and listed in `skipped` with the food's name and
+  the reason in words. 422 when no item can be logged. Reading a saved meal and logging it use
+  the same check, so an item is logged exactly when it is `available`.
 
 Users only ever see and change their own recipes, saved meals and stars (404 otherwise).
 Deleting a user removes all of it.
+
+### Input the API refuses
+
+Under `/api/v1/nutrition`, an id too large for the database (over 2147483647) or below 1 is an
+unknown id: 404, or 204 when removing a star. Text with a NUL character is a 422. A JSON body
+whose text is not valid Unicode (a lone surrogate) or that has a number that is not finite
+(`NaN`, `1e999`) is a 422 on every path of the API; its `detail` is then one sentence instead
+of the usual list of errors, because that input cannot be repeated in the answer.

@@ -3,7 +3,7 @@ import { ApiError } from '../../services/api'
 import { nutritionApi } from '../../services/nutrition'
 import type { Food, NutrientKey } from '../../types/nutrition'
 import { Button, ErrorText, SecondaryButton, TextField } from '../ui'
-import { type FoodFormErrors, type FoodFormValues, validateFood } from './foodValues'
+import { type FoodFormErrors, type FoodFormValues, foodUpdate, validateFood } from './foodValues'
 import { NUTRIENT_LABELS, nutrientUnit } from './portion'
 import { Segmented } from './Segmented'
 
@@ -15,13 +15,16 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   ) : null
 }
 
-/** Create a custom food by hand. Values are per 100 g (or 100 ml). */
+/** Create a custom food by hand, or change one of the user's own (`editing`). Values are per 100 g (or 100 ml). */
 export function FoodForm({
   initial,
+  editing,
   onSaved,
   onCancel,
 }: {
   initial: FoodFormValues
+  /** The hand-entered food to change. Left out, the form saves a new food. */
+  editing?: Food
   onSaved: (food: Food) => void
   onCancel: () => void
 }) {
@@ -36,13 +39,15 @@ export function FoodForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (saving) return
     const result = validateFood(values)
     setErrors(result.errors)
     if (!result.body) return
     setSaving(true)
     setError('')
     try {
-      onSaved(await nutritionApi.createFood(result.body))
+      const body = result.body
+      onSaved(editing ? await nutritionApi.updateFood(editing.id, foodUpdate(body)) : await nutritionApi.createFood(body))
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save the food')
       setSaving(false)
@@ -116,7 +121,7 @@ export function FoodForm({
           Cancel
         </SecondaryButton>
         <Button type="submit" disabled={saving} className="flex-[2]">
-          {saving ? 'Saving…' : 'Save food'}
+          {saving ? 'Saving…' : editing ? 'Save changes' : 'Save food'}
         </Button>
       </div>
     </form>

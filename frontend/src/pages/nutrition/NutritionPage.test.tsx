@@ -79,6 +79,23 @@ function renderAt(path: string) {
   )
 }
 
+/** The diary with Home before it in history, and a stand-in for the phone's Back button. */
+function renderAfterHome(path: string) {
+  function BackButton() {
+    const navigate = useNavigate()
+    return <button onClick={() => navigate(-1)}>Phone back</button>
+  }
+  render(
+    <MemoryRouter initialEntries={['/home', path]} initialIndex={1}>
+      <BackButton />
+      <Routes>
+        <Route path="/home" element={<h1>Home</h1>} />
+        <Route path="/nutrition/*" element={<NutritionPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
 /** A promise the test settles when it chooses, for a request that is still in flight. */
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -322,23 +339,6 @@ describe('Add food', () => {
     expect(await screen.findByRole('heading', { name: 'Food' })).toBeInTheDocument()
   })
 
-  /** The diary with Home before it in history, and a stand-in for the phone's Back button. */
-  function renderAfterHome(path: string) {
-    function BackButton() {
-      const navigate = useNavigate()
-      return <button onClick={() => navigate(-1)}>Phone back</button>
-    }
-    render(
-      <MemoryRouter initialEntries={['/home', path]} initialIndex={1}>
-        <BackButton />
-        <Routes>
-          <Route path="/home" element={<h1>Home</h1>} />
-          <Route path="/nutrition/*" element={<NutritionPage />} />
-        </Routes>
-      </MemoryRouter>,
-    )
-  }
-
   it('goes back to the day it was opened from after logging, so one Back leaves the diary', async () => {
     vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food()])
     vi.spyOn(nutritionApi, 'addEntry').mockResolvedValue(entry())
@@ -504,12 +504,12 @@ describe('Add food', () => {
 
     expect(await screen.findByText('Recent foods')).toBeInTheDocument()
     expect(await screen.findByText('Granola')).toBeInTheDocument()
-    expect(search).toHaveBeenCalledWith('')
+    expect(search).toHaveBeenCalledWith('', 20, 'all')
 
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search foods' }), 'sky')
     expect(await screen.findByText('Skyr')).toBeInTheDocument()
-    expect(search).toHaveBeenLastCalledWith('sky')
-    expect(search).not.toHaveBeenCalledWith('s') // debounced
+    expect(search).toHaveBeenLastCalledWith('sky', 20, 'all')
+    expect(search).not.toHaveBeenCalledWith('s', 20, 'all') // debounced
     await userEvent.click(screen.getByText('Skyr'))
     expect(screen.getByRole('heading', { name: 'Skyr' })).toBeInTheDocument()
   })
@@ -521,6 +521,109 @@ describe('Add food', () => {
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search foods' }), 'zz')
     await userEvent.click(await screen.findByRole('button', { name: 'Create “zz”' }))
     expect(screen.getByLabelText('Name')).toHaveValue('zz')
+  })
+
+  it('searches in the scope the user picks', async () => {
+    const search = vi
+      .spyOn(nutritionApi, 'searchFoods')
+      .mockImplementation(async (_q, _limit, scope = 'all') =>
+        scope === 'recipes' ? [food({ id: 30, source: 'recipe', name: 'Overnight oats', brand: null, recipe_id: 3 })] : [food()],
+      )
+    renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
+    await screen.findByText('Recent foods')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Recipes' }))
+    const recipes = await screen.findByRole('list', { name: 'Recipes' })
+    expect(search).toHaveBeenLastCalledWith('', 100, 'recipes')
+    expect(within(recipes).getByText('Recipe')).toBeInTheDocument()
+
+    await userEvent.click(within(recipes).getByText('Overnight oats'))
+    expect(screen.getByRole('heading', { name: 'Overnight oats' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Edit recipe' })).toHaveAttribute('href', '/nutrition/recipes/3')
+  })
+
+  it('stars a food in the results without picking it, and shows it starred on the portion step', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food()])
+    const save = vi.spyOn(nutritionApi, 'saveFood').mockResolvedValue(food({ is_saved: true }))
+    renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Granola' }))
+    expect(save).toHaveBeenCalledWith(7)
+    expect(screen.queryByRole('heading', { name: 'Granola' })).not.toBeInTheDocument() // still on the results
+    expect(await screen.findByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(screen.getByText('Granola'))
+    expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('Food library', () => {
+  const custom = (overrides: Partial<Food> = {}) =>
+    food({ id: 12, source: 'custom', is_custom: true, barcode: null, name: 'Home-made hummus', brand: null, ...overrides })
+
+  it('opens on the saved foods', async () => {
+    const search = vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food({ is_saved: true })])
+    renderAt('/nutrition/library')
+
+    expect(screen.getByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(within(await screen.findByRole('list', { name: 'Saved foods' })).getByText('Granola')).toBeInTheDocument()
+    expect(search).toHaveBeenCalledExactlyOnceWith('', 100, 'saved')
+  })
+
+  it('shows the user’s own foods on the My foods tab', async () => {
+    const search = vi
+      .spyOn(nutritionApi, 'searchFoods')
+      .mockImplementation(async (_q, _limit, scope = 'all') => (scope === 'custom' ? [custom()] : [food({ is_saved: true })]))
+    renderAt('/nutrition/library')
+    await screen.findByRole('list', { name: 'Saved foods' })
+
+    await userEvent.click(within(screen.getByRole('group', { name: 'Library section' })).getByRole('button', { name: 'My foods' }))
+    expect(within(await screen.findByRole('list', { name: 'My foods' })).getByText('Home-made hummus')).toBeInTheDocument()
+    expect(search).toHaveBeenLastCalledWith('', 100, 'custom')
+    expect(screen.getByRole('button', { name: 'New food' })).toBeInTheDocument()
+  })
+
+  it('logs a saved food from the library to today, and Back then returns to the library, not the add screen', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food({ is_saved: true })])
+    const add = vi.spyOn(nutritionApi, 'addEntry').mockResolvedValue(entry())
+    vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([]))
+    renderAfterHome('/nutrition/library')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Granola' }))
+    // Straight on the portion step: the food is chosen and still shown as starred.
+    expect(screen.getByRole('heading', { name: 'Add food' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('portion-kcal')).toHaveTextContent('202.5')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Add to / }))
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ food_id: 7, eaten_on: todayIso(), quantity: 1, unit: 'serving' }))
+    expect(await screen.findByRole('heading', { name: 'Food' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+  })
+
+  it('creates a food on the My foods tab without leaving the library', async () => {
+    const soup = custom({ id: 13, name: 'Lentil soup' })
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValueOnce([]).mockResolvedValueOnce([soup])
+    const create = vi.spyOn(nutritionApi, 'createFood').mockResolvedValue(soup)
+    renderAfterHome('/nutrition/library?tab=foods')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'New food' }))
+    const dialog = screen.getByRole('dialog', { name: 'New food' })
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Lentil soup')
+    await userEvent.type(within(dialog).getByLabelText('Calories (kcal)'), '80')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save food' }))
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Lentil soup' }))
+    expect(within(await screen.findByRole('list', { name: 'My foods' })).getByText('Lentil soup')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+
+    // Saving added nothing to history: one Back leaves the library.
+    await userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
   })
 })
 

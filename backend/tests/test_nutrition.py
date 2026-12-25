@@ -123,6 +123,7 @@ def test_lookup_maps_and_caches_the_product(client, auth_headers, off, db):
     assert food["per_100"]["sodium_mg"] == 43.0
     assert food["per_100"]["fiber_g"] is None
     assert food["is_custom"] is False and food["complete"] is True
+    assert food["is_saved"] is False and food["recipe_id"] is None
 
     again = scan(client, auth_headers, "3017624010701")
     assert again["id"] == food["id"]
@@ -260,7 +261,8 @@ def test_search_by_name_and_brand(client, auth_headers, off):
     assert client.get(f"{API}/foods", params={"q": "%"}, headers=auth_headers).json() == []
     limited = client.get(f"{API}/foods", params={"q": "n", "limit": 1}, headers=auth_headers).json()
     assert [f["id"] for f in limited] == [peanut["id"]]
-    assert client.get(f"{API}/foods", params={"limit": 51}, headers=auth_headers).status_code == 422
+    assert client.get(f"{API}/foods", params={"q": "n", "limit": 100}, headers=auth_headers).status_code == 200
+    assert client.get(f"{API}/foods", params={"limit": 101}, headers=auth_headers).status_code == 422
 
 
 def test_empty_search_lists_recently_logged_foods(client, auth_headers, off):
@@ -291,6 +293,7 @@ def test_create_custom_food(client, auth_headers):
     food = make_food(client, auth_headers, name="  Oats  ", brand=" ", barcode="12345678")
     assert food["name"] == "Oats" and food["brand"] is None
     assert food["source"] == "custom" and food["is_custom"] is True and food["complete"] is True
+    assert food["is_saved"] is False and food["recipe_id"] is None
     assert food["serving_size"] == 40.0
     assert food["per_100"] == {
         "energy_kcal": 380.0,

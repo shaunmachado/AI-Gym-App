@@ -1,9 +1,12 @@
-import { TriangleAlert } from 'lucide-react'
+import { Pencil, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../../services/api'
 import { nutritionApi } from '../../services/nutrition'
 import type { Food, MealType } from '../../types/nutrition'
 import { Button, ErrorText, SecondaryButton } from '../ui'
+import { recipeUrl } from './library/links'
+import { StarButton } from './library/StarButton'
 import { OpenFoodFactsCredit } from './OpenFoodFactsCredit'
 import {
   MEALS,
@@ -21,7 +24,7 @@ import {
 import { PortionPicker, type PortionValue } from './PortionPicker'
 import { Segmented } from './Segmented'
 
-/** Pick how much of a food was eaten and log it to a meal. */
+/** Pick how much of a food was eaten and log it to a meal. The food can be starred here too. */
 export function FoodPortion({
   food,
   date,
@@ -64,16 +67,27 @@ export function FoodPortion({
         {food.image_url && (
           <img src={food.image_url} alt="" className="h-20 w-20 shrink-0 rounded-xl bg-white object-contain" />
         )}
-        <div className="min-w-0">
-          <h2 className="text-xl font-bold">{food.name}</h2>
-          {food.brand && <p className="text-muted">{food.brand}</p>}
+        <div className="min-w-0 flex-1">
+          <h2 className="text-xl font-bold break-words">{food.name}</h2>
+          {food.brand && <p className="truncate text-muted">{food.brand}</p>}
+          {food.recipe_id != null && (
+            <p className="mt-1">
+              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted">Recipe</span>
+            </p>
+          )}
           {food.serving_size != null && (
             <p className="text-sm text-muted">
               Serving: {food.serving_label ? `${food.serving_label}, ` : ''}
               {fmt1(food.serving_size)} {food.basis}
             </p>
           )}
+          {food.recipe_id != null && (
+            <Link to={recipeUrl(food.recipe_id)} className="inline-flex h-11 items-center gap-1.5 text-sm font-medium text-accent">
+              <Pencil size={16} aria-hidden /> Edit recipe
+            </Link>
+          )}
         </div>
+        <StarButton food={food} className="-mt-2 -mr-2" />
       </div>
 
       {!food.complete && (
@@ -81,11 +95,12 @@ export function FoodPortion({
           <p className="flex gap-2 text-amber-200">
             <TriangleAlert size={18} className="shrink-0" aria-hidden />
             <span>
-              This product is missing {missing.join(', ')}.{' '}
+              This {food.recipe_id != null ? 'recipe' : 'product'} is missing {missing.join(', ')}.{' '}
               {loggable ? 'Its totals will leave those out.' : 'It cannot be logged without calories.'}
             </span>
           </p>
-          {!food.is_custom && (
+          {/* A recipe is put right in its own editor, not by saving a copy as a hand-entered food. */}
+          {!food.is_custom && food.recipe_id == null && (
             <SecondaryButton onClick={onFix} className="w-full">
               Fix and save as my food
             </SecondaryButton>

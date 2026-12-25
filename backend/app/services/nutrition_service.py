@@ -6,6 +6,7 @@ the food never change them.
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -19,6 +20,7 @@ from app.models.enums import FoodSource, MealType, NutritionBasis, PortionUnit
 from app.models.nutrition import NUTRIENTS
 from app.repositories import nutrition_repository as repo
 from app.schemas.nutrition import FoodCreate, FoodUpdate, LogEntryCreate, LogEntryUpdate, TargetsIn
+from app.schemas.nutrition_library import FoodScope
 from app.services.open_food_facts import OpenFoodFactsClient
 from app.utils.errors import ConflictError, NotFoundError, ServiceUnavailableError, UnprocessableError
 
@@ -26,13 +28,22 @@ CACHE_MAX_AGE = timedelta(days=30)
 MEAL_ORDER = list(MealType)
 CENT = Decimal("0.01")
 BARCODE_TAKEN = "You already have a food with this barcode"
+FOOD_NOT_FOUND = "Food not found"
+NO_CALORIES = "This food has no calorie information. Add it as a custom food with the values from its label."
 # Largest value the Numeric(9, 2) total and amount columns hold.
 MAX_STORED = Decimal("9999999.99")
 _BARCODE = re.compile(r"^\d{6,14}$")
 
 
-def _q(value: Decimal) -> Decimal:
+def round_cent(value: Decimal) -> Decimal:
+    """Round half up to 0.01, the precision of every amount and nutrient value."""
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def check_text(*values: str | None) -> None:
+    """422 for text with a NUL character: JSON can carry one, a PostgreSQL text column cannot."""
+    if any(value is not None and "\x00" in value for value in values):
+        raise UnprocessableError("Text cannot contain a NUL character")
 
 
 def normalize_barcode(raw: str) -> str:
@@ -98,11 +109,69 @@ def lookup_barcode(db: Session, user: User, raw_barcode: str, off: OpenFoodFacts
     return db.get(Food, food_id, populate_existing=True)
 
 
-def search_foods(db: Session, user: User, query: str | None, limit: int) -> list[Food]:
+def search_foods(
+    db: Session, user: User, query: str | None, limit: int, scope: FoodScope = FoodScope.ALL
+) -> list[Food]:
+    """Search everything the user can log, or list one part of their library by name.
+
+    Scope `all` without a query lists the foods the user logged most recently.
+    """
     query = (query or "").strip()
+    if "\x00" in query:  # no name has a NUL, and PostgreSQL refuses one in a pattern
+        return []
+    if scope == FoodScope.SAVED:
+        return repo.saved_foods(db, user.id, query, limit)
+    if scope == FoodScope.CUSTOM:
+        return repo.own_foods(db, user.id, FoodSource.CUSTOM, query, limit)
+    if scope == FoodScope.RECIPES:
+        return repo.own_foods(db, user.id, FoodSource.RECIPE, query, limit)
     if not query:
         return repo.recent_foods(db, user.id, limit)
     return repo.search_foods(db, user.id, query, limit)
+
+
+def get_food(db: Session, user: User, food_id: int) -> Food:
+    """A food the user can log: a shared one or one of their own foods or recipes, not archived."""
+    food = repo.get_visible_food(db, user.id, food_id)
+    if food is None:
+        raise NotFoundError(FOOD_NOT_FOUND)
+    return food
+
+
+@dataclass(frozen=True)
+class FoodMarks:
+    """What some foods are to one user: which ones they starred and which are their recipes."""
+
+    saved: set[int]  # food ids
+    recipe_ids: dict[int, int]  # food id to recipe id
+
+
+def food_marks(db: Session, user: User, foods: Iterable[Food]) -> FoodMarks:
+    """Stars and recipe ids for these foods, in two queries however many foods there are."""
+    foods = list(foods)
+    recipe_foods = {f.id for f in foods if f.source == FoodSource.RECIPE}
+    return FoodMarks(
+        saved=repo.saved_food_ids(db, user.id, {f.id for f in foods}),
+        recipe_ids=repo.recipe_ids_by_food(db, user.id, recipe_foods),
+    )
+
+
+def save_food(db: Session, user: User, food_id: int) -> Food:
+    """Star a food. Starring it again changes nothing."""
+    food = get_food(db, user, food_id)
+    try:
+        repo.save_food(db, user.id, food.id)
+        db.commit()
+    except IntegrityError:  # the food's row went a moment ago, with its owner's account
+        db.rollback()
+        raise NotFoundError(FOOD_NOT_FOUND) from None
+    return food
+
+
+def unsave_food(db: Session, user: User, food_id: int) -> None:
+    """Remove the star. A food that is archived, unknown or not starred is not an error."""
+    repo.unsave_food(db, user.id, food_id)
+    db.commit()
 
 
 def _custom_barcode(db: Session, user: User, raw: str | None, food_id: int | None = None) -> str | None:
@@ -128,6 +197,7 @@ def _commit_food(db: Session) -> None:
 
 
 def create_food(db: Session, user: User, data: FoodCreate) -> Food:
+    check_text(data.name, data.brand, data.serving_label)
     food = Food(
         owner_user_id=user.id,
         source=FoodSource.CUSTOM,
@@ -148,7 +218,7 @@ def create_food(db: Session, user: User, data: FoodCreate) -> Food:
 def get_custom_food(db: Session, user: User, food_id: int) -> Food:
     food = repo.get_custom_food(db, user.id, food_id)
     if food is None:
-        raise NotFoundError("Food not found")
+        raise NotFoundError(FOOD_NOT_FOUND)
     return food
 
 
@@ -158,6 +228,7 @@ def update_food(db: Session, user: User, food_id: int, changes: FoodUpdate) -> F
     for required in ("name", "basis", "per_100"):
         if required in data and data[required] is None:
             raise UnprocessableError(f"{required} cannot be empty")
+    check_text(data.get("name"), data.get("brand"), data.get("serving_label"))
     if "barcode" in data:
         food.barcode = _custom_barcode(db, user, data.pop("barcode"), food.id)
     if "per_100" in data:
@@ -181,16 +252,18 @@ def archive_food(db: Session, user: User, food_id: int) -> None:
 # --- Food log ---
 
 
-def _amount(quantity: Decimal, unit: PortionUnit, basis: NutritionBasis, serving_size: Decimal | None) -> Decimal:
+def portion_amount(
+    quantity: Decimal, unit: PortionUnit, basis: NutritionBasis, serving_size: Decimal | None
+) -> Decimal:
     """The portion in the basis unit (g or ml)."""
     if unit == PortionUnit.SERVING:
         if serving_size is None:
             raise UnprocessableError("This food has no serving size; log it in grams or millilitres")
-        amount = _q(quantity * serving_size)
+        amount = round_cent(quantity * serving_size)
     elif unit.value != basis.value:
         raise UnprocessableError(f"This food is measured in {basis.value}; log it in {basis.value} or servings")
     else:
-        amount = _q(quantity)
+        amount = round_cent(quantity)
     if amount <= 0:
         raise UnprocessableError("The portion is too small")
     if amount > MAX_STORED:
@@ -198,12 +271,83 @@ def _amount(quantity: Decimal, unit: PortionUnit, basis: NutritionBasis, serving
     return amount
 
 
-def _set_totals(entry: FoodLogEntry, amount: Decimal) -> None:
-    """Work out each nutrient total for the portion from the entry's own per-100 snapshot."""
-    for nutrient, per_100 in entry.per_100.items():
-        total = None if per_100 is None else _q(per_100 * amount / 100)
+def portion_totals(per_100: dict[str, Decimal | None], amount: Decimal) -> dict[str, Decimal | None]:
+    """Each nutrient total for an amount, from per-100 values. A nutrient without a value stays None."""
+    totals: dict[str, Decimal | None] = {}
+    for nutrient, value in per_100.items():
+        total = None if value is None else round_cent(value * amount / 100)
         if total is not None and total > MAX_STORED:
             raise UnprocessableError("The portion is too large")
+        totals[nutrient] = total
+    return totals
+
+
+@dataclass(frozen=True)
+class Portion:
+    """A quantity of a food, worked out from the food as it is now.
+
+    A log entry and a recipe ingredient both keep these values as their snapshot.
+    """
+
+    food: Food
+    quantity: Decimal
+    unit: PortionUnit
+    amount: Decimal  # in the food's basis unit
+    per_100: dict[str, Decimal | None]
+    totals: dict[str, Decimal | None]
+
+
+def measure(food: Food, quantity: Decimal, unit: PortionUnit) -> Portion:
+    """Work out a portion of a food. 422 when the food has no calories or the unit does not fit it."""
+    if food.energy_kcal is None:
+        raise UnprocessableError(NO_CALORIES)
+    amount = portion_amount(quantity, unit, food.basis, food.serving_size)
+    per_100 = {n: getattr(food, n) for n in NUTRIENTS}
+    return Portion(food, quantity, unit, amount, per_100, portion_totals(per_100, amount))
+
+
+def loggable_portion(food: Food | None, quantity: Decimal, unit: PortionUnit) -> Portion:
+    """The portion, if this much of the food can be logged right now.
+
+    404 when the food is missing or archived, 422 when it has no calories or the unit does
+    not fit. Logging a food, reading a saved meal and logging one all ask here, so they
+    cannot disagree about what can be logged.
+    """
+    if food is None:
+        raise NotFoundError(FOOD_NOT_FOUND)
+    if food.archived_at is not None:
+        raise NotFoundError("This recipe was deleted" if food.source == FoodSource.RECIPE else "This food was deleted")
+    return measure(food, quantity, unit)
+
+
+def new_entry(user: User, portion: Portion, eaten_on: date, meal: MealType) -> FoodLogEntry:
+    """A log entry for a portion, not yet added to the session.
+
+    It keeps the food's name, serving size and per-100 values and the totals for the
+    portion, however the portion came to be logged.
+    """
+    food = portion.food
+    entry = FoodLogEntry(
+        user_id=user.id,
+        food_id=food.id,
+        eaten_on=eaten_on,
+        meal=meal,
+        food_name=food.name,
+        brand=food.brand,
+        basis=food.basis,
+        serving_size=food.serving_size,
+        quantity=portion.quantity,
+        quantity_unit=portion.unit,
+        amount=portion.amount,
+        **portion.totals,
+    )
+    entry.per_100 = portion.per_100
+    return entry
+
+
+def _set_totals(entry: FoodLogEntry, amount: Decimal) -> None:
+    """Work out each nutrient total for the portion from the entry's own per-100 snapshot."""
+    for nutrient, total in portion_totals(entry.per_100, amount).items():
         setattr(entry, nutrient, total)
 
 
@@ -216,28 +360,7 @@ def get_entry(db: Session, user: User, entry_id: int) -> FoodLogEntry:
 
 def create_entry(db: Session, user: User, data: LogEntryCreate) -> FoodLogEntry:
     food = repo.get_visible_food(db, user.id, data.food_id)
-    if food is None:
-        raise NotFoundError("Food not found")
-    if food.energy_kcal is None:
-        raise UnprocessableError(
-            "This food has no calorie information. Add it as a custom food with the values from its label."
-        )
-    amount = _amount(data.quantity, data.unit, food.basis, food.serving_size)
-    entry = FoodLogEntry(
-        user_id=user.id,
-        food_id=food.id,
-        eaten_on=data.eaten_on,
-        meal=data.meal,
-        food_name=food.name,
-        brand=food.brand,
-        basis=food.basis,
-        serving_size=food.serving_size,
-        quantity=data.quantity,
-        quantity_unit=data.unit,
-        amount=amount,
-    )
-    entry.per_100 = {n: getattr(food, n) for n in NUTRIENTS}
-    _set_totals(entry, amount)
+    entry = new_entry(user, loggable_portion(food, data.quantity, data.unit), data.eaten_on, data.meal)
     db.add(entry)
     db.commit()
     db.refresh(entry)
@@ -256,7 +379,7 @@ def update_entry(db: Session, user: User, entry_id: int, changes: LogEntryUpdate
         entry.meal = data["meal"]
     if "quantity" in data:
         unit = data.get("unit") or entry.quantity_unit
-        new_amount = _amount(data["quantity"], unit, entry.basis, entry.serving_size)
+        new_amount = portion_amount(data["quantity"], unit, entry.basis, entry.serving_size)
         # From the snapshot, not the stored totals: rescaling those would multiply their rounding.
         _set_totals(entry, new_amount)
         entry.quantity = data["quantity"]
@@ -334,7 +457,8 @@ def summary(db: Session, user: User, days: int, end: date | None = None) -> Summ
         rows.append(DayTotal(date=day, totals=totals, entry_count=count))
     logged = [r for r in rows if r.entry_count > 0]
     averages: dict[str, Decimal | None] = {
-        n: _q(sum((r.totals[n] for r in logged), Decimal(0)) / len(logged)) if logged else None for n in NUTRIENTS
+        n: round_cent(sum((r.totals[n] for r in logged), Decimal(0)) / len(logged)) if logged else None
+        for n in NUTRIENTS
     }
     return Summary(
         start=start,

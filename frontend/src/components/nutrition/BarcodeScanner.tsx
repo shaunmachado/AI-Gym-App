@@ -1,6 +1,6 @@
-import { CameraOff } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { SecondaryButton } from '../ui'
+import { CameraOff, ImageUp } from 'lucide-react'
+import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react'
+import { Button, SecondaryButton } from '../ui'
 import {
   type CameraProblem,
   cameraProblem,
@@ -9,21 +9,36 @@ import {
   isDetectorUnavailable,
   problemFromError,
 } from './detector'
+import { type PictureProblem, readPictureBarcode } from './pictureScan'
 
 const PROBLEM_TEXT: Record<CameraProblem, string> = {
   insecure:
-    'The camera only works on a secure (HTTPS) page. On your phone, open the app with its https:// address, or type the barcode below.',
-  unsupported: 'This browser cannot use the camera here. Type the barcode below instead.',
-  denied: 'Camera access was blocked. Allow the camera for this site in your browser settings, or type the barcode below.',
-  'no-camera': 'No camera was found on this device. Type the barcode below instead.',
-  error: 'The camera could not be started. Type the barcode below instead.',
+    'The live camera only works on a secure (HTTPS) page. Taking or choosing a photo of the barcode works without it, or type the barcode below.',
+  unsupported: 'This browser cannot use the camera here. Choose a picture of the barcode, or type the barcode below.',
+  denied:
+    'Camera access was blocked. Allow the camera for this site in your browser settings, choose a picture of the barcode, or type the barcode below.',
+  'no-camera': 'No camera was found on this device. Choose a picture of the barcode, or type the barcode below.',
+  error: 'The camera could not be started. Choose a picture of the barcode, or type the barcode below.',
+}
+
+const PICTURE_TEXT: Record<PictureProblem, string> = {
+  'not-image': 'That is not a picture. Choose a photo or a screenshot of the barcode.',
+  unreadable: 'This picture could not be opened. Try it as a JPEG or PNG file.',
+  'no-barcode':
+    'No barcode was found in this picture. Try a sharper, closer picture with the whole barcode visible, or type the digits below.',
+  'not-product':
+    'The code in this picture is not a product barcode. Use the barcode with 8, 12 or 13 digits under its bars, or type the digits below.',
+  reader: 'The barcode reader could not be started. Type the barcode below instead.',
 }
 
 const SCAN_INTERVAL_MS = 250
 // One frame that cannot be read is normal; this many in a row means the detector itself is broken.
 const MAX_DETECT_FAILURES = 5
 
-/** Live camera barcode scanner with a typed-in fallback. Calls onDetected once per scan.
+const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
+
+/** Barcode scanner: the live camera, a picture of the barcode (chosen, pasted or dropped, and read
+ * on the device) and a typed-in fallback. Calls onDetected once per scan.
  * The camera is off while `paused`: the page pauses it for a lookup and resumes it only when the user asks. */
 export function BarcodeScanner({
   paused,
@@ -36,17 +51,26 @@ export function BarcodeScanner({
   typed: string
   onTypedChange: (value: string) => void
   onDetected: (barcode: string) => void
-  /** Leave out while there is nothing to scan again for yet (a lookup is still running). */
+  /** Leave out while there is nothing to scan again for yet (a lookup is still running): until then no picture is read either. */
   onScanAgain?: () => void
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const onDetectedRef = useRef(onDetected)
+  const scanPictureRef = useRef(scanPicture)
+  const stopCameraRef = useRef(() => {})
+  const pictureRead = useRef<AbortController | null>(null)
   const [problem, setProblem] = useState<CameraProblem | null>(cameraProblem)
   const [scanning, setScanning] = useState(false)
   const [typedError, setTypedError] = useState('')
+  const [picture, setPicture] = useState<'idle' | 'reading' | PictureProblem>('idle')
+  const [dragging, setDragging] = useState(false)
+  // Paused with nothing to scan again for yet: the page is looking a code up, and a picture must not start a second lookup.
+  const lookupRunning = paused && !onScanAgain
 
   useEffect(() => {
     onDetectedRef.current = onDetected
+    scanPictureRef.current = scanPicture
   })
 
   useEffect(() => {
@@ -58,6 +82,13 @@ export function BarcodeScanner({
       stream?.getTracks().forEach((track) => track.stop())
       stream = null
     }
+    const stop = () => {
+      stopped = true
+      clearTimeout(timer)
+      stopCamera()
+      setScanning(false)
+    }
+    stopCameraRef.current = stop
 
     async function start() {
       try {
@@ -79,9 +110,8 @@ export function BarcodeScanner({
               const code = (await detector.detect(video)).find((c) => isBarcode(c.rawValue))
               failures = 0
               if (code && !stopped) {
-                stopped = true
-                stopCamera()
-                setScanning(false)
+                stop()
+                cancelPicture()
                 onDetectedRef.current(code.rawValue)
                 return
               }
@@ -106,13 +136,48 @@ export function BarcodeScanner({
     }
 
     void start()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      stopCamera()
-      setScanning(false)
-    }
+    return stop
   }, [problem, paused])
+
+  useEffect(() => {
+    // A pasted picture is read wherever the focus is; pasted text is left to the field it was pasted into.
+    const onPaste = (event: ClipboardEvent) => {
+      const files = event.clipboardData?.files
+      if (!files?.length) return
+      event.preventDefault()
+      void scanPictureRef.current(files)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => {
+      document.removeEventListener('paste', onPaste)
+      pictureRead.current?.abort()
+    }
+  }, [])
+
+  /** A code from the camera or the typed box ends a picture that is still being read, so one scan reports once. */
+  function cancelPicture() {
+    pictureRead.current?.abort()
+    pictureRead.current = null
+    setPicture('idle')
+  }
+
+  /** Read the first picture among the files. The newest picture wins over one that is still being read. */
+  async function scanPicture(files: FileList | null) {
+    const all = Array.from(files ?? [])
+    const file = all.find((f) => f.type.startsWith('image/')) ?? all[0]
+    if (!file || lookupRunning) return
+    cancelPicture()
+    const read = new AbortController()
+    pictureRead.current = read
+    setPicture('reading')
+    const result = await readPictureBarcode(file, read.signal)
+    if (!result || read.signal.aborted) return
+    pictureRead.current = null
+    if ('problem' in result) return setPicture(result.problem)
+    setPicture('idle')
+    stopCameraRef.current()
+    onDetectedRef.current(result.barcode)
+  }
 
   function submitTyped(event: FormEvent) {
     event.preventDefault()
@@ -122,11 +187,30 @@ export function BarcodeScanner({
       return
     }
     setTypedError('')
+    cancelPicture()
     onDetected(code)
   }
 
+  const PictureButton = problem ? Button : SecondaryButton
+
   return (
-    <div className="space-y-4">
+    <div
+      className={`space-y-4 rounded-xl ${dragging ? 'outline-2 outline-offset-4 outline-accent outline-dashed' : ''}`}
+      onDragOver={(event) => {
+        if (!carriesFiles(event)) return
+        event.preventDefault() // without this the browser opens the dropped picture in place of the app
+        setDragging(!lookupRunning)
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+      }}
+      onDrop={(event) => {
+        if (!carriesFiles(event)) return
+        event.preventDefault()
+        setDragging(false)
+        void scanPicture(event.dataTransfer.files)
+      }}
+    >
       {problem ? (
         <div role="status" className="flex gap-3 rounded-xl border border-line bg-surface-2 p-4 text-sm text-neutral-200">
           <CameraOff size={20} className="mt-0.5 shrink-0 text-muted" aria-hidden />
@@ -155,6 +239,41 @@ export function BarcodeScanner({
           </p>
         </div>
       )}
+
+      <div className="space-y-2">
+        {/* No `capture`: a phone then offers both its camera and its photo library. */}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          aria-label="Picture of the barcode"
+          className="hidden"
+          onChange={(event) => {
+            void scanPicture(event.target.files)
+            event.target.value = '' // so choosing the same file again is a change too
+          }}
+        />
+        <PictureButton
+          type="button"
+          disabled={lookupRunning}
+          onClick={() => fileRef.current?.click()}
+          className="flex h-12 w-full items-center justify-center gap-2"
+        >
+          <ImageUp size={18} aria-hidden />
+          Choose a picture
+        </PictureButton>
+        <p className="text-sm text-muted">
+          Take or choose a photo of the barcode. It is read on this device and never uploaded.
+          <span className="hidden pointer-fine:inline"> You can also paste a picture, or drop one here.</span>
+        </p>
+        <div aria-live="polite">
+          {picture === 'reading' ? (
+            <p className="text-sm text-neutral-200">Reading the picture…</p>
+          ) : (
+            picture !== 'idle' && <p className="text-sm text-red-300">{PICTURE_TEXT[picture]}</p>
+          )}
+        </div>
+      </div>
 
       <form onSubmit={submitTyped} className="space-y-2" noValidate>
         <label htmlFor="typed-barcode" className="block text-sm text-muted">
