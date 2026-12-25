@@ -1,5 +1,6 @@
 """Schemas for knowledge-base search and questions (RAG)."""
 
+from datetime import date
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
@@ -21,6 +22,11 @@ class KnowledgePassage(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
+    today: date | None = Field(
+        default=None,
+        description="The calendar date on the user's device (YYYY-MM-DD), so the food log's days match theirs. "
+        "Used when within a day of the UTC date; otherwise the UTC date is used.",
+    )
 
     @field_validator("question")
     @classmethod
@@ -44,6 +50,11 @@ class AskResponse(BaseModel):
     notice: str | None = Field(default=None, description="Why there is no written answer, or a caveat")
     model: str | None = None
     passages: list[KnowledgePassage]
+    used_personal_data: bool = Field(
+        default=False,
+        description="Whether the user's own food log, targets or profile were sent to the model with the question. "
+        "False whenever no model was asked (no API key, empty knowledge base).",
+    )
 
 
 class KnowledgeDocumentRead(BaseModel):

@@ -1,4 +1,4 @@
-import { Bot, Dumbbell, House, LineChart, ListChecks, LogOut } from 'lucide-react'
+import { Apple, Bot, Dumbbell, House, LineChart, ListChecks, LogOut } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
 import { ActiveWorkoutBanner } from '../components/workout/ActiveWorkoutBanner'
 import { useAuth } from '../stores/auth-context'
@@ -8,6 +8,7 @@ const TABS = [
   { to: '/workout', label: 'Workout', icon: Dumbbell },
   { to: '/programs', label: 'Programs', icon: ListChecks },
   { to: '/progress', label: 'Progress', icon: LineChart },
+  { to: '/nutrition', label: 'Food', icon: Apple },
   { to: '/coach', label: 'AI Coach', icon: Bot },
 ]
 
@@ -37,19 +38,19 @@ export function AppLayout() {
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
       >
-        <ul className="mx-auto grid max-w-xl grid-cols-5">
+        <ul className="mx-auto grid max-w-xl grid-cols-6">
           {TABS.map(({ to, label, icon: Icon }) => (
             <li key={to}>
               <NavLink
                 to={to}
                 end={to === '/'}
                 className={({ isActive }) =>
-                  `flex h-16 flex-col items-center justify-center gap-1 text-xs ${
+                  `flex h-16 flex-col items-center justify-center gap-1 px-0.5 text-[11px] leading-tight whitespace-nowrap ${
                     isActive ? 'text-accent' : 'text-muted hover:text-neutral-200'
                   }`
                 }
               >
-                <Icon size={22} aria-hidden />
+                <Icon size={21} aria-hidden />
                 {label}
               </NavLink>
             </li>

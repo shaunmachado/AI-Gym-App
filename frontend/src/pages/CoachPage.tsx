@@ -1,4 +1,4 @@
-import { BookOpen, Bot, ExternalLink, Info, Send } from 'lucide-react'
+import { BookOpen, Bot, ExternalLink, Info, Send, Utensils } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Button, Card, ErrorText } from '../components/ui'
 import { ApiError } from '../services/api'
@@ -10,6 +10,7 @@ const EXAMPLES = [
   'My bench press is stuck. What should I change?',
   'How long should I rest between squat sets?',
   'When should I take a deload week?',
+  'Am I eating enough protein?',
 ]
 
 const COMING_NEXT = [
@@ -178,7 +179,7 @@ export default function CoachPage() {
         </span>
         <div>
           <h1 className="text-2xl font-bold">AI Coach</h1>
-          <p className="text-sm text-muted">Answers from a curated, cited training knowledge base</p>
+          <p className="text-sm text-muted">Answers from a curated, cited knowledge base and your food log</p>
         </div>
       </div>
 
@@ -230,6 +231,11 @@ export default function CoachPage() {
           {result.answer && (
             <Card>
               <p className="mb-3 text-sm text-muted">{result.question}</p>
+              {result.used_personal_data && (
+                <p className="mb-3 inline-flex items-center gap-1.5 rounded-md bg-sky-500/15 px-2 py-0.5 text-xs text-sky-300">
+                  <Utensils size={12} aria-hidden /> Used your food log
+                </p>
+              )}
               <Answer answer={result.answer} passages={result.passages} />
             </Card>
           )}
@@ -244,7 +250,8 @@ export default function CoachPage() {
           )}
           <Sources result={result} />
           <p className="text-xs text-muted">
-            General training information, not medical advice. The coach does not see your workout history yet.
+            General training information, not medical advice. Answers can use your food log and nutrition targets,
+            but the coach does not see your workout history yet.
           </p>
         </div>
       )}

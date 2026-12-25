@@ -26,6 +26,22 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def utc_today() -> date:
+    return utcnow().date()
+
+
+def client_today(device_date: date | None) -> date:
+    """The user's calendar date: the one their device sent, or the UTC date without one.
+
+    Every time zone is within a day of UTC, so a date further away is a wrong clock (or a
+    made-up value) and the UTC date is used instead.
+    """
+    today = utc_today()
+    if device_date is not None and abs((device_date - today).days) <= 1:
+        return device_date
+    return today
+
+
 def range_start(time_range: TimeRange, now: datetime) -> datetime | None:
     """Start of the window (inclusive), or None for all time."""
     days = RANGE_DAYS.get(time_range)

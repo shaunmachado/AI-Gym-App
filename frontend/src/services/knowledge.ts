@@ -1,10 +1,12 @@
 import type { AskResponse, KnowledgePassage } from '../types/knowledge'
+import { todayIso } from '../utils/dates'
 import { request } from './api'
 import { toQuery } from './query'
 
 export const knowledgeApi = {
+  /** Sends the device's date as `today`, so the coach reads the same days as the food diary. */
   ask: (question: string) =>
-    request<AskResponse>('/ai/knowledge/ask', { method: 'POST', body: JSON.stringify({ question }) }),
+    request<AskResponse>('/ai/knowledge/ask', { method: 'POST', body: JSON.stringify({ question, today: todayIso() }) }),
   search: (q: string, limit = 5) => request<KnowledgePassage[]>(`/ai/knowledge/search${toQuery({ q, limit })}`),
 }
 

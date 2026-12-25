@@ -23,4 +23,6 @@ export interface AskResponse {
   notice: string | null
   model: string | null
   passages: KnowledgePassage[]
+  /** Whether the user's food log, targets or profile were sent to the model with the question. */
+  used_personal_data: boolean
 }

@@ -2,12 +2,15 @@
 
 The question is embedded, the closest knowledge-base passages are fetched with pgvector,
 and, when an LLM is configured, it writes an answer that cites those passages by number.
+A short summary of the user's own food log, targets and profile goes with the question,
+so personal questions ("am I eating enough protein?") get answers about their data.
 Without an LLM the passages are returned on their own, so the feature still works offline.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,8 +19,10 @@ from app.ai.embeddings import Embedder
 from app.ai.prompts import KNOWLEDGE_ANSWER_SYSTEM, knowledge_answer_prompt
 from app.ai.providers import LLM, LLMError
 from app.ai.retrieval import Passage, search_knowledge
+from app.ai.user_context import build_nutrition_context
+from app.analytics.ranges import client_today
 from app.config import get_settings
-from app.models import KnowledgeChunk, KnowledgeDocument
+from app.models import KnowledgeChunk, KnowledgeDocument, User
 from app.schemas.knowledge import AnswerStatus, AskResponse, KnowledgeDocumentRead, KnowledgePassage
 
 ASK_PASSAGES = 5
@@ -52,7 +57,10 @@ def search(db: Session, embedder: Embedder, query: str, limit: int) -> list[Know
     return _to_schema(passages)
 
 
-def ask(db: Session, embedder: Embedder, llm: LLM | None, question: str) -> AskResponse:
+def ask(
+    db: Session, embedder: Embedder, llm: LLM | None, user: User, question: str, device_date: date | None = None
+) -> AskResponse:
+    """`device_date` is the calendar date on the user's device; it decides which day is "today"."""
     passages = search(db, embedder, question, ASK_PASSAGES)
     if not db.scalar(select(func.count()).select_from(KnowledgeChunk)):
         notice = "The knowledge base is empty. Load it with: python -m app.ai.ingest"
@@ -67,15 +75,23 @@ def ask(db: Session, embedder: Embedder, llm: LLM | None, question: str) -> AskR
             passages=passages,
         )
 
+    context = build_nutrition_context(db, user, client_today(device_date))
     prompt = knowledge_answer_prompt(
         question,
         [(p.number, f"{p.title} ({p.evidence})", _passage_text(p)) for p in passages],
+        user_data=context.render() if context else None,
     )
+    used_personal_data = context is not None
     try:
         completion = llm.complete(KNOWLEDGE_ANSWER_SYSTEM, prompt)
     except LLMError as exc:
         return AskResponse(
-            question=question, status=AnswerStatus.AI_ERROR, answer=None, notice=exc.detail, passages=passages
+            question=question,
+            status=AnswerStatus.AI_ERROR,
+            answer=None,
+            notice=exc.detail,
+            passages=passages,
+            used_personal_data=used_personal_data,
         )
 
     cited = cited_numbers(completion.text)
@@ -91,6 +107,7 @@ def ask(db: Session, embedder: Embedder, llm: LLM | None, question: str) -> AskR
         notice=notice,
         model=completion.model,
         passages=passages,
+        used_personal_data=used_personal_data,
     )
 
 

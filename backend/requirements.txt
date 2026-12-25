@@ -16,3 +16,5 @@ anthropic==2.23.0
 fastembed==0.10.0
 pgvector==0.5.1
 pyyaml==6.0.5
+# HTTP client for the Open Food Facts barcode API
+httpx2==2.18.1

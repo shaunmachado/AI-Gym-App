@@ -1,0 +1,215 @@
+import { ArrowLeft, PencilLine, ScanBarcode, Search } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { BarcodeScanner } from '../../components/nutrition/BarcodeScanner'
+import { FoodForm } from '../../components/nutrition/FoodForm'
+import { FoodPortion } from '../../components/nutrition/FoodPortion'
+import { FoodSearch } from '../../components/nutrition/FoodSearch'
+import { type FoodFormValues, initialFoodValues } from '../../components/nutrition/foodValues'
+import { isIsoDate, isMeal, mealForHour } from '../../components/nutrition/portion'
+import { Card, ErrorText, SecondaryButton } from '../../components/ui'
+import { ApiError } from '../../services/api'
+import { nutritionApi } from '../../services/nutrition'
+import type { Food } from '../../types/nutrition'
+import { todayIso } from '../../utils/dates'
+
+type Mode = 'search' | 'scan' | 'create'
+
+type Step =
+  | { kind: 'choose'; mode: Mode }
+  | { kind: 'portion'; food: Food }
+  | { kind: 'create'; initial: FoodFormValues; notice?: string; back: Step }
+
+/** The barcode lookup in scan mode. The camera only runs while there is none: after a lookup
+ * it stays off until the user asks to scan again, or the same code would be read and looked up in a loop. */
+type Lookup = { state: 'none' } | { state: 'busy'; barcode: string } | { state: 'failed'; barcode: string; message: string }
+
+const SCAN_STEP: Step = { kind: 'choose', mode: 'scan' }
+
+const MODES: { mode: Mode; label: string; icon: typeof Search }[] = [
+  { mode: 'scan', label: 'Scan barcode', icon: ScanBarcode },
+  { mode: 'search', label: 'Search', icon: Search },
+  { mode: 'create', label: 'Create food', icon: PencilLine },
+]
+
+/** Add a food to the diary: scan a barcode, search, or enter a food by hand, then pick the portion. */
+export default function AddFoodPage() {
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const date = isIsoDate(params.get('date')) ? (params.get('date') as string) : todayIso()
+  const requestedMeal = params.get('meal')
+  const meal = isMeal(requestedMeal) ? requestedMeal : mealForHour(new Date().getHours())
+  const dayUrl = date === todayIso() ? '/nutrition' : `/nutrition?date=${date}`
+  const fromDay = (useLocation().state as { fromDay?: boolean } | null)?.fromDay === true
+  // Opened from the day, the day is one step back in history: returning to it, not adding a second
+  // copy, lets the phone's Back button leave the diary. Opened directly, the day takes this screen's place.
+  const backToDay = () => (fromDay ? navigate(-1) : navigate(dayUrl, { replace: true }))
+
+  const [step, setStep] = useState<Step>({ kind: 'choose', mode: 'search' })
+  const [lookup, setLookup] = useState<Lookup>({ state: 'none' })
+  const [typedBarcode, setTypedBarcode] = useState('')
+  // Only the newest lookup may change the screen: one that is still running when the user
+  // moves on (another mode, another code, another page) is dropped when it returns.
+  const lookupId = useRef(0)
+  useEffect(
+    () => () => {
+      lookupId.current += 1
+    },
+    [],
+  )
+
+  async function lookUpBarcode(barcode: string) {
+    if (lookup.state === 'busy' && lookup.barcode === barcode) return // this code is already being looked up
+    const id = ++lookupId.current
+    setLookup({ state: 'busy', barcode })
+    try {
+      const food = await nutritionApi.foodByBarcode(barcode)
+      if (id !== lookupId.current) return
+      setLookup({ state: 'none' })
+      setStep({ kind: 'portion', food })
+    } catch (err) {
+      if (id !== lookupId.current) return
+      if (err instanceof ApiError && err.status === 404) {
+        const notFound = `We couldn't find this product (${barcode}).`
+        setLookup({ state: 'failed', barcode, message: notFound })
+        setStep({
+          kind: 'create',
+          initial: initialFoodValues(null, barcode),
+          notice: `${notFound} Enter it from the label and it will be saved as your food.`,
+          back: SCAN_STEP,
+        })
+        return
+      }
+      const message =
+        err instanceof ApiError && err.status === 503
+          ? 'The food database is not answering right now. Try again in a minute, or enter the food by hand.'
+          : err instanceof ApiError
+            ? err.message
+            : 'Could not look up that barcode'
+      setLookup({ state: 'failed', barcode, message })
+    }
+  }
+
+  const choose = (mode: Mode) => {
+    lookupId.current += 1
+    setLookup({ state: 'none' })
+    if (mode === 'create') setStep({ kind: 'create', initial: initialFoodValues(), back: { kind: 'choose', mode: 'search' } })
+    else setStep({ kind: 'choose', mode })
+  }
+  const activeMode = step.kind === 'choose' ? step.mode : step.kind === 'create' ? 'create' : null
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <Link
+          to={dayUrl}
+          replace
+          onClick={(event) => {
+            // Opened from the day, the arrow steps back to it instead of putting a second copy in history.
+            if (!fromDay) return
+            event.preventDefault()
+            navigate(-1)
+          }}
+          aria-label="Back to the day"
+          className="grid h-11 w-11 place-items-center rounded-xl text-muted hover:bg-surface-2"
+        >
+          <ArrowLeft size={22} aria-hidden />
+        </Link>
+        <h1 className="text-2xl font-bold">Add food</h1>
+      </div>
+
+      {step.kind !== 'portion' && (
+        <div role="group" aria-label="How to add" className="grid grid-cols-3 gap-2">
+          {MODES.map(({ mode, label, icon: Icon }) => (
+            <button
+              key={mode}
+              onClick={() => choose(mode)}
+              aria-pressed={activeMode === mode}
+              className={`flex h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-sm font-medium ${
+                activeMode === mode ? 'border-accent bg-accent/10 text-accent' : 'border-line text-neutral-200'
+              }`}
+            >
+              <Icon size={24} aria-hidden />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {step.kind === 'choose' && step.mode === 'scan' && (
+        <Card className="space-y-4">
+          {lookup.state === 'busy' && (
+            <p role="status" className="text-muted">
+              Looking up {lookup.barcode}…
+            </p>
+          )}
+          {lookup.state === 'failed' && (
+            <div className="space-y-3">
+              <ErrorText>{lookup.message}</ErrorText>
+              <SecondaryButton
+                className="w-full"
+                onClick={() => setStep({ kind: 'create', initial: initialFoodValues(null, lookup.barcode), back: SCAN_STEP })}
+              >
+                Enter the food by hand
+              </SecondaryButton>
+            </div>
+          )}
+          <BarcodeScanner
+            paused={lookup.state !== 'none'}
+            typed={typedBarcode}
+            onTypedChange={setTypedBarcode}
+            onDetected={lookUpBarcode}
+            onScanAgain={lookup.state === 'failed' ? () => setLookup({ state: 'none' }) : undefined}
+          />
+        </Card>
+      )}
+
+      {step.kind === 'choose' && step.mode === 'search' && (
+        <FoodSearch
+          onPick={(food) => setStep({ kind: 'portion', food })}
+          onCreate={(name) =>
+            setStep({ kind: 'create', initial: { ...initialFoodValues(), name }, back: { kind: 'choose', mode: 'search' } })
+          }
+        />
+      )}
+
+      {step.kind === 'create' && (
+        <Card className="space-y-4">
+          {step.notice && (
+            <p role="status" className="rounded-lg bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
+              {step.notice}
+            </p>
+          )}
+          <FoodForm
+            key={JSON.stringify(step.initial)}
+            initial={step.initial}
+            onSaved={(food) => setStep({ kind: 'portion', food })}
+            onCancel={() => setStep(step.back)}
+          />
+        </Card>
+      )}
+
+      {step.kind === 'portion' && (
+        <Card>
+          <FoodPortion
+            food={step.food}
+            date={date}
+            initialMeal={meal}
+            onLogged={backToDay}
+            onFix={() =>
+              setStep({
+                kind: 'create',
+                initial: initialFoodValues(step.food),
+                notice: 'Fill in what is missing from the label. This saves a copy as your own food.',
+                back: step,
+              })
+            }
+          />
+          <SecondaryButton onClick={() => setStep({ kind: 'choose', mode: 'search' })} className="mt-4 w-full">
+            Choose a different food
+          </SecondaryButton>
+        </Card>
+      )}
+    </div>
+  )
+}

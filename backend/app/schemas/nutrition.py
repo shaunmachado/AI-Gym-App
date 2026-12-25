@@ -2,10 +2,15 @@
 
 from datetime import date
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.enums import FoodSource, MealType, NutritionBasis, PortionUnit
+
+# Every date the nutrition API accepts (422 outside it). Far from date.min and date.max, so
+# date arithmetic on it, such as a summary's start, cannot overflow.
+LogDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
 
 
 class Nutrients(BaseModel):
@@ -37,6 +42,25 @@ class NutrientsIn(BaseModel):
 BARCODE_PATTERN = r"^\d{6,14}$"  # EAN-8, EAN-13, UPC-A/E, GTIN-14
 
 
+def _one_line(value: str | None) -> str | None:
+    """Trim the text and collapse whitespace runs (newlines too) to one space; empty becomes None.
+
+    Food text is shown in lists and goes into the AI coach's prompt, where a line break in a
+    name could pass for a new line of data.
+    """
+    if value is None:
+        return None
+    return " ".join(value.split()) or None
+
+
+def _food_name(value: str | None) -> str | None:
+    """As `_one_line`, but a name with nothing left is an error (the column is NOT NULL)."""
+    name = _one_line(value)
+    if value is not None and name is None:
+        raise ValueError("name cannot be empty")
+    return name
+
+
 class FoodRead(BaseModel):
     id: int
     source: FoodSource
@@ -61,13 +85,8 @@ class FoodCreate(BaseModel):
     serving_label: str | None = Field(default=None, max_length=100)
     per_100: NutrientsIn
 
-    @field_validator("name", "brand", "serving_label")
-    @classmethod
-    def _strip(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        return value or None
+    _clean_name = field_validator("name")(_food_name)
+    _clean_text = field_validator("brand", "serving_label")(_one_line)
 
 
 class FoodUpdate(BaseModel):
@@ -81,17 +100,20 @@ class FoodUpdate(BaseModel):
     serving_label: str | None = Field(default=None, max_length=100)
     per_100: NutrientsIn | None = None
 
+    _clean_name = field_validator("name")(_food_name)
+    _clean_text = field_validator("brand", "serving_label")(_one_line)
+
 
 class LogEntryCreate(BaseModel):
     food_id: int
-    eaten_on: date
+    eaten_on: LogDate
     meal: MealType
     quantity: Decimal = Field(gt=0, le=10000, decimal_places=2)
     unit: PortionUnit = Field(description="g, ml or serving; g/ml must match the food's basis")
 
 
 class LogEntryUpdate(BaseModel):
-    eaten_on: date | None = None
+    eaten_on: LogDate | None = None
     meal: MealType | None = None
     quantity: Decimal | None = Field(default=None, gt=0, le=10000, decimal_places=2)
     unit: PortionUnit | None = None
@@ -116,6 +138,7 @@ class LogEntryRead(BaseModel):
     unit: PortionUnit
     amount: float = Field(description="The portion in the basis unit (g or ml)")
     nutrients: Nutrients = Field(description="Totals for this portion")
+    per_100: Nutrients = Field(description="The food's per-100 values when it was logged")
 
 
 class TargetsIn(BaseModel):

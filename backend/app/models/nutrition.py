@@ -1,8 +1,8 @@
 """Calorie and macro tracking: foods, the food log and daily targets.
 
 Nutrients on a food are per 100 g (or per 100 ml for drinks, see `basis`). Log entries
-snapshot the food's name and the nutrient totals for the portion eaten, so editing or
-deleting a food never changes past days, as with workout sessions.
+snapshot the food's name, its per-100 values and the nutrient totals for the portion eaten,
+so editing or deleting a food never changes past days, as with workout sessions.
 """
 
 from __future__ import annotations
@@ -29,6 +29,28 @@ class NutrientColumns:
     sugar_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
     saturated_fat_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
     sodium_mg: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+
+
+class Per100Columns:
+    """The food's per-100 values when an entry was logged, so a portion edit recomputes exactly."""
+
+    per100_energy_kcal: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_protein_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_carbs_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_fat_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_fiber_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_sugar_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_saturated_fat_g: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+    per100_sodium_mg: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
+
+    @property
+    def per_100(self) -> dict[str, Decimal | None]:
+        return {n: getattr(self, f"per100_{n}") for n in NUTRIENTS}
+
+    @per_100.setter
+    def per_100(self, values: dict[str, Decimal | None]) -> None:
+        for nutrient in NUTRIENTS:
+            setattr(self, f"per100_{nutrient}", values.get(nutrient))
 
 
 class Food(NutrientColumns, TimestampMixin, Base):
@@ -66,7 +88,7 @@ class Food(NutrientColumns, TimestampMixin, Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class FoodLogEntry(NutrientColumns, CreatedAtMixin, Base):
+class FoodLogEntry(NutrientColumns, Per100Columns, CreatedAtMixin, Base):
     __tablename__ = "food_log_entries"
     __table_args__ = (
         Index("ix_food_log_entries_user_day", "user_id", "eaten_on"),
@@ -89,7 +111,8 @@ class FoodLogEntry(NutrientColumns, CreatedAtMixin, Base):
     quantity: Mapped[Decimal] = mapped_column(Numeric(8, 2))
     quantity_unit: Mapped[PortionUnit] = mapped_column(str_enum(PortionUnit, 16))
     amount: Mapped[Decimal] = mapped_column(Numeric(9, 2))
-    # Nutrient columns hold totals for this portion (not per 100).
+    # Nutrient columns hold totals for this portion; the per100_ columns hold the food's
+    # per-100 values at the time, which the totals are worked out from.
 
 
 class NutritionTarget(TimestampMixin, Base):

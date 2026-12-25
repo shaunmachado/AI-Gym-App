@@ -28,6 +28,7 @@ const response = (overrides: Partial<AskResponse>): AskResponse => ({
   notice: null,
   model: 'claude-opus-5-5',
   passages: [],
+  used_personal_data: false,
   ...overrides,
 })
 
@@ -54,6 +55,25 @@ describe('CoachPage', () => {
     expect(within(sources).getByText('Also relevant')).toBeInTheDocument()
     expect(within(sources).getByText('Coaching practice')).toBeInTheDocument()
     expect(within(sources).getByText('Author 1. Study. 2020.')).toBeInTheDocument()
+    expect(screen.queryByText('Used your food log')).not.toBeInTheDocument()
+    expect(screen.getByText(/Answers can use your food log and nutrition targets/)).toHaveTextContent(
+      'does not see your workout history yet',
+    )
+  })
+
+  it('labels answers that used the food log', async () => {
+    const ask = vi.spyOn(knowledgeApi, 'ask').mockResolvedValue(
+      response({
+        question: 'Am I eating enough protein?',
+        answer: 'You averaged 120 g a day against your 160 g target.',
+        used_personal_data: true,
+      }),
+    )
+    render(<CoachPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Am I eating enough protein?' }))
+    expect(ask).toHaveBeenCalledWith('Am I eating enough protein?')
+    expect(await screen.findByText('Used your food log')).toBeInTheDocument()
+    expect(screen.getByText('You averaged 120 g a day against your 160 g target.')).toBeInTheDocument()
   })
 
   it('shows the notes and the notice when no API key is configured', async () => {

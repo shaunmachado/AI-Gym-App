@@ -5,6 +5,7 @@ import { LoginPage, RegisterPage } from './pages/AuthPages'
 import CoachPage from './pages/CoachPage'
 import ExercisesPage from './pages/exercises/ExercisesPage'
 import { HomePage } from './pages/HomePage'
+import NutritionPage from './pages/nutrition/NutritionPage'
 import ProgramsPage from './pages/programs/ProgramsPage'
 import ProgressPage from './pages/progress/ProgressPage'
 import WorkoutPage from './pages/workout/WorkoutPage'
@@ -25,6 +26,7 @@ export default function App() {
               <Route path="programs/*" element={<ProgramsPage />} />
               <Route path="exercises/*" element={<ExercisesPage />} />
               <Route path="progress/*" element={<ProgressPage />} />
+              <Route path="nutrition/*" element={<NutritionPage />} />
               <Route path="coach" element={<CoachPage />} />
             </Route>
           </Route>

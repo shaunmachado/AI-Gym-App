@@ -1,4 +1,7 @@
-"""AI coach endpoints. Phase 8 (RAG): search the knowledge base and ask questions about it."""
+"""AI coach endpoints. Phase 8 (RAG): search the knowledge base and ask questions about it.
+
+Answers also use a short summary of the user's own food log, nutrition targets and profile.
+"""
 
 from typing import Annotated
 
@@ -32,11 +35,13 @@ def search_knowledge(
 def ask_knowledge(
     data: AskRequest, user: CurrentUser, db: DbSession, embedder: EmbedderDep, llm: LLMDep
 ) -> AskResponse:
-    """Answer a training question from the knowledge base, citing the passages used.
+    """Answer a training or nutrition question from the knowledge base, citing the passages used.
 
+    The user's food log, targets and profile go with the question (`used_personal_data`);
+    `today` is the date on their device, so "today" in the log is their day and not the server's.
     Without an Anthropic API key, `status` is `ai_not_configured` and only passages are returned.
     """
-    return knowledge_service.ask(db, embedder, llm, data.question)
+    return knowledge_service.ask(db, embedder, llm, user, data.question, data.today)
 
 
 @router.get("/knowledge/documents")

@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # Passages scoring below this cosine similarity are treated as not relevant.
     rag_min_score: float = 0.55
 
+    # Open Food Facts barcode lookups. They ask clients to send "AppName/Version (ContactEmail)".
+    off_base_url: str = "https://world.openfoodfacts.org"
+    off_user_agent: str = "AIGymApp/0.1 (self-hosted)"
+    off_timeout_seconds: float = 5.0
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
