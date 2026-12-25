@@ -11,6 +11,7 @@ from app.models.ai import (
 from app.models.base import Base
 from app.models.body import BodyMeasurement, RecoveryLog
 from app.models.exercise import Exercise, ExerciseMuscle, ExercisePreference, MuscleGroup, exercise_alternatives
+from app.models.nutrition import Food, FoodLogEntry, NutritionTarget
 from app.models.program import ProgramVersion, TemplateExercise, WorkoutProgram, WorkoutTemplate
 from app.models.user import RefreshToken, User, UserGoal, UserPreferences, UserProfile
 from app.models.workout import PersonalRecord, WorkoutExercise, WorkoutSession, WorkoutSet
@@ -23,11 +24,14 @@ __all__ = [
     "Base",
     "BodyMeasurement",
     "Exercise",
+    "Food",
+    "FoodLogEntry",
     "ExerciseMuscle",
     "ExercisePreference",
     "KnowledgeChunk",
     "KnowledgeDocument",
     "MuscleGroup",
+    "NutritionTarget",
     "PersonalRecord",
     "ProgramVersion",
     "RecoveryLog",

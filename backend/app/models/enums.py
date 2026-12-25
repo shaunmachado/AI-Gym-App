@@ -183,3 +183,28 @@ class MemoryCategory(StrEnum):
 class MemorySource(StrEnum):
     EXPLICIT = "explicit"
     INFERRED = "inferred"
+
+
+class FoodSource(StrEnum):
+    OPEN_FOOD_FACTS = "open_food_facts"  # looked up by barcode and cached, shared by all users
+    CUSTOM = "custom"  # entered by hand, private to its owner
+
+
+class NutritionBasis(StrEnum):
+    """What the per-100 nutrient values refer to: 100 g or 100 ml."""
+
+    GRAM = "g"
+    MILLILITRE = "ml"
+
+
+class PortionUnit(StrEnum):
+    GRAM = "g"
+    MILLILITRE = "ml"
+    SERVING = "serving"
+
+
+class MealType(StrEnum):
+    BREAKFAST = "breakfast"
+    LUNCH = "lunch"
+    DINNER = "dinner"
+    SNACK = "snack"
