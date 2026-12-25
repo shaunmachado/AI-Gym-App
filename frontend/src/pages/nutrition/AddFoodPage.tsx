@@ -1,4 +1,4 @@
-import { ArrowLeft, PencilLine, ScanBarcode, Search } from 'lucide-react'
+import { ArrowLeft, PencilLine, ScanBarcode, Search, UtensilsCrossed } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { BarcodeScanner } from '../../components/nutrition/BarcodeScanner'
@@ -6,6 +6,8 @@ import { FoodForm } from '../../components/nutrition/FoodForm'
 import { FoodPortion } from '../../components/nutrition/FoodPortion'
 import { FoodSearch } from '../../components/nutrition/FoodSearch'
 import { type FoodFormValues, initialFoodValues } from '../../components/nutrition/foodValues'
+import type { AddFoodState } from '../../components/nutrition/library/links'
+import { SavedMealPicker } from '../../components/nutrition/library/SavedMealPicker'
 import { isIsoDate, isMeal, mealForHour } from '../../components/nutrition/portion'
 import { Card, ErrorText, SecondaryButton } from '../../components/ui'
 import { ApiError } from '../../services/api'
@@ -13,7 +15,7 @@ import { nutritionApi } from '../../services/nutrition'
 import type { Food } from '../../types/nutrition'
 import { todayIso } from '../../utils/dates'
 
-type Mode = 'search' | 'scan' | 'create'
+type Mode = 'search' | 'scan' | 'create' | 'meals'
 
 type Step =
   | { kind: 'choose'; mode: Mode }
@@ -26,10 +28,12 @@ type Lookup = { state: 'none' } | { state: 'busy'; barcode: string } | { state: 
 
 const SCAN_STEP: Step = { kind: 'choose', mode: 'scan' }
 
-const MODES: { mode: Mode; label: string; icon: typeof Search }[] = [
-  { mode: 'scan', label: 'Scan barcode', icon: ScanBarcode },
-  { mode: 'search', label: 'Search', icon: Search },
-  { mode: 'create', label: 'Create food', icon: PencilLine },
+// `label` is the accessible name; `short` is what fits under the icon when four sit in a row on a phone.
+const MODES: { mode: Mode; label: string; short: string; icon: typeof Search }[] = [
+  { mode: 'scan', label: 'Scan barcode', short: 'Scan', icon: ScanBarcode },
+  { mode: 'search', label: 'Search', short: 'Search', icon: Search },
+  { mode: 'create', label: 'Create food', short: 'Create', icon: PencilLine },
+  { mode: 'meals', label: 'Saved meals', short: 'Meals', icon: UtensilsCrossed },
 ]
 
 /** Add a food to the diary: scan a barcode, search, or enter a food by hand, then pick the portion. */
@@ -40,12 +44,16 @@ export default function AddFoodPage() {
   const requestedMeal = params.get('meal')
   const meal = isMeal(requestedMeal) ? requestedMeal : mealForHour(new Date().getHours())
   const dayUrl = date === todayIso() ? '/nutrition' : `/nutrition?date=${date}`
-  const fromDay = (useLocation().state as { fromDay?: boolean } | null)?.fromDay === true
+  const state = useLocation().state as AddFoodState | null
+  const fromDay = state?.fromDay === true
   // Opened from the day, the day is one step back in history: returning to it, not adding a second
   // copy, lets the phone's Back button leave the diary. Opened directly, the day takes this screen's place.
   const backToDay = () => (fromDay ? navigate(-1) : navigate(dayUrl, { replace: true }))
 
-  const [step, setStep] = useState<Step>({ kind: 'choose', mode: 'search' })
+  // The library opens this screen with a food already chosen: start on its portion step.
+  const [step, setStep] = useState<Step>(() =>
+    state?.food ? { kind: 'portion', food: state.food } : { kind: 'choose', mode: 'search' },
+  )
   const [lookup, setLookup] = useState<Lookup>({ state: 'none' })
   const [typedBarcode, setTypedBarcode] = useState('')
   // Only the newest lookup may change the screen: one that is still running when the user
@@ -119,18 +127,19 @@ export default function AddFoodPage() {
       </div>
 
       {step.kind !== 'portion' && (
-        <div role="group" aria-label="How to add" className="grid grid-cols-3 gap-2">
-          {MODES.map(({ mode, label, icon: Icon }) => (
+        <div role="group" aria-label="How to add" className="grid grid-cols-4 gap-2">
+          {MODES.map(({ mode, label, short, icon: Icon }) => (
             <button
               key={mode}
               onClick={() => choose(mode)}
               aria-pressed={activeMode === mode}
+              aria-label={label}
               className={`flex h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-sm font-medium ${
                 activeMode === mode ? 'border-accent bg-accent/10 text-accent' : 'border-line text-neutral-200'
               }`}
             >
               <Icon size={24} aria-hidden />
-              {label}
+              {short}
             </button>
           ))}
         </div>
@@ -172,6 +181,8 @@ export default function AddFoodPage() {
           }
         />
       )}
+
+      {step.kind === 'choose' && step.mode === 'meals' && <SavedMealPicker date={date} initialMeal={meal} onLogged={backToDay} />}
 
       {step.kind === 'create' && (
         <Card className="space-y-4">

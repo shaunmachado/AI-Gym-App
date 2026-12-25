@@ -1,8 +1,10 @@
-import { ChevronLeft, ChevronRight, Pencil, Plus, Target, Trash2 } from 'lucide-react'
+import { BookOpen, ChevronLeft, ChevronRight, Pencil, Plus, Target, Trash2 } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ConfirmSheet } from '../../components/nutrition/ConfirmSheet'
 import { EditEntrySheet } from '../../components/nutrition/EditEntrySheet'
+import { libraryUrl } from '../../components/nutrition/library/links'
+import { SaveAsMealButton } from '../../components/nutrition/library/SaveAsMealButton'
 import { MEALS, addDays, dayLabel, fmt1, fmtKcal, formatPortion, isIsoDate } from '../../components/nutrition/portion'
 import { ProgressBar } from '../../components/nutrition/ProgressBar'
 import { TargetsSheet } from '../../components/nutrition/TargetsSheet'
@@ -42,13 +44,21 @@ export default function DayView() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">Food</h1>
-        <button
-          onClick={() => data && setOverlay({ kind: 'targets' })}
-          disabled={!data}
-          className="flex h-11 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-medium text-neutral-200 disabled:opacity-50"
-        >
-          <Target size={18} aria-hidden /> Targets
-        </button>
+        <div className="flex gap-2">
+          <Link
+            to={libraryUrl()}
+            className="flex h-11 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-medium text-neutral-200"
+          >
+            <BookOpen size={18} aria-hidden /> My foods
+          </Link>
+          <button
+            onClick={() => data && setOverlay({ kind: 'targets' })}
+            disabled={!data}
+            className="flex h-11 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-medium text-neutral-200 disabled:opacity-50"
+          >
+            <Target size={18} aria-hidden /> Targets
+          </button>
+        </div>
       </div>
 
       <nav aria-label="Day" className="flex items-center gap-2">
@@ -244,6 +254,7 @@ function MealCard({
         >
           <Plus size={18} aria-hidden /> Add food
         </Link>
+        {entries.length > 0 && <SaveAsMealButton date={date} meal={meal} mealLabel={label} />}
       </section>
     </Card>
   )

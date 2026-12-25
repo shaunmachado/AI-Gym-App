@@ -26,7 +26,15 @@ def get_visible_food(db: Session, user_id: int, food_id: int) -> Food | None:
 
 
 def get_custom_food(db: Session, user_id: int, food_id: int) -> Food | None:
-    return db.scalar(select(Food).where(Food.id == food_id, Food.owner_user_id == user_id, Food.archived_at.is_(None)))
+    """One of the user's hand-entered foods. A recipe's food is not one: it changes through its recipe."""
+    return db.scalar(
+        select(Food).where(
+            Food.id == food_id,
+            Food.owner_user_id == user_id,
+            Food.source == FoodSource.CUSTOM,
+            Food.archived_at.is_(None),
+        )
+    )
 
 
 def custom_food_by_barcode(db: Session, user_id: int, barcode: str, *, include_archived: bool = False) -> Food | None:

@@ -15,7 +15,17 @@ interface Results {
 }
 
 /** Search the user's and cached foods; an empty query lists recently logged foods. */
-export function FoodSearch({ onPick, onCreate }: { onPick: (food: Food) => void; onCreate: (name: string) => void }) {
+export function FoodSearch({
+  onPick,
+  onCreate,
+  excludeFoodId,
+}: {
+  onPick: (food: Food) => void
+  /** Offer "Create ..." when nothing matches. Left out (e.g. when picking an ingredient), the offer is hidden. */
+  onCreate?: (name: string) => void
+  /** A food to leave out of the results, e.g. the recipe being edited (a recipe cannot contain itself). */
+  excludeFoodId?: number
+}) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Results | null>(null)
   const trimmed = query.trim()
@@ -39,7 +49,8 @@ export function FoodSearch({ onPick, onCreate }: { onPick: (food: Food) => void;
     }
   }, [trimmed])
 
-  const current = results?.query === trimmed ? results : null
+  const latest = results?.query === trimmed ? results : null
+  const current = latest?.foods ? { ...latest, foods: latest.foods.filter((food) => food.id !== excludeFoodId) } : latest
 
   return (
     <div className="space-y-3">
@@ -62,7 +73,7 @@ export function FoodSearch({ onPick, onCreate }: { onPick: (food: Food) => void;
       {current?.foods?.length === 0 && (
         <div className="space-y-3 rounded-xl border border-line p-4 text-sm text-muted">
           <p>{trimmed ? `No foods match “${trimmed}”.` : 'No recent foods yet. Scan a barcode or search to add one.'}</p>
-          {trimmed && (
+          {trimmed && onCreate && (
             <SecondaryButton onClick={() => onCreate(trimmed)} className="w-full">
               Create “{trimmed}”
             </SecondaryButton>

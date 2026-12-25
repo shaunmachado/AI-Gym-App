@@ -188,6 +188,7 @@ class MemorySource(StrEnum):
 class FoodSource(StrEnum):
     OPEN_FOOD_FACTS = "open_food_facts"  # looked up by barcode and cached, shared by all users
     CUSTOM = "custom"  # entered by hand, private to its owner
+    RECIPE = "recipe"  # built from other foods by its owner (see models/nutrition_library.py)
 
 
 class NutritionBasis(StrEnum):

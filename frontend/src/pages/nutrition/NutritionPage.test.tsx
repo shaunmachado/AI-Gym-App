@@ -63,6 +63,8 @@ const food = (overrides: Partial<Food> = {}): Food => ({
   image_url: null,
   per_100: nutrients({ energy_kcal: 450, protein_g: 10, carbs_g: 60, fat_g: 18, sugar_g: 20 }),
   is_custom: false,
+  is_saved: false,
+  recipe_id: null,
   complete: true,
   ...overrides,
 })

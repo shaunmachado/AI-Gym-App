@@ -74,6 +74,8 @@ class FoodRead(BaseModel):
     per_100: Nutrients = Field(description="Nutrients per 100 g (or 100 ml when basis is ml)")
     is_custom: bool = Field(description="True for the user's own hand-entered food (editable)")
     complete: bool = Field(description="Calories, protein, carbs and fat are all known")
+    is_saved: bool = Field(default=False, description="The user starred this food")
+    recipe_id: int | None = Field(default=None, description="Set when the food is one of the user's recipes")
 
 
 class FoodCreate(BaseModel):

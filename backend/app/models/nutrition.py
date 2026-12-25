@@ -60,7 +60,8 @@ class Food(NutrientColumns, TimestampMixin, Base):
         Index("uq_foods_global_barcode", "barcode", unique=True, postgresql_where=text("owner_user_id IS NULL")),
         UniqueConstraint("owner_user_id", "barcode"),
         Index("ix_foods_owner_name", "owner_user_id", "name"),
-        CheckConstraint("(source = 'custom') = (owner_user_id IS NOT NULL)", name="custom_foods_have_owner"),
+        # Open Food Facts foods are shared (no owner); custom foods and recipes belong to a user.
+        CheckConstraint("(source = 'open_food_facts') = (owner_user_id IS NULL)", name="shared_foods_have_no_owner"),
         CheckConstraint("serving_size IS NULL OR serving_size > 0", name="serving_size_positive"),
         CheckConstraint(
             "COALESCE(energy_kcal, 0) >= 0 AND COALESCE(protein_g, 0) >= 0 AND COALESCE(carbs_g, 0) >= 0 "
