@@ -3,7 +3,8 @@ import { useCallback, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ConfirmSheet } from '../../components/nutrition/ConfirmSheet'
 import { EditEntrySheet } from '../../components/nutrition/EditEntrySheet'
-import { libraryUrl } from '../../components/nutrition/library/links'
+import { shortName } from '../../components/nutrition/library/foodLabel'
+import { FROM_DAY, libraryUrl } from '../../components/nutrition/library/links'
 import { SaveAsMealButton } from '../../components/nutrition/library/SaveAsMealButton'
 import { MEALS, addDays, dayLabel, fmt1, fmtKcal, formatPortion, isIsoDate } from '../../components/nutrition/portion'
 import { ProgressBar } from '../../components/nutrition/ProgressBar'
@@ -47,6 +48,7 @@ export default function DayView() {
         <div className="flex gap-2">
           <Link
             to={libraryUrl()}
+            state={FROM_DAY}
             className="flex h-11 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-medium text-neutral-200"
           >
             <BookOpen size={18} aria-hidden /> My foods
@@ -119,7 +121,7 @@ export default function DayView() {
       {overlay?.kind === 'delete' && (
         <ConfirmSheet
           title="Delete entry?"
-          message={`Remove ${overlay.entry.food_name} from this day?`}
+          message={`Remove ${shortName(overlay.entry.food_name)} from this day?`}
           confirmLabel="Delete"
           onConfirm={async () => {
             // An entry that is already gone (deleted on another device) counts as deleted.
@@ -254,7 +256,7 @@ function MealCard({
         >
           <Plus size={18} aria-hidden /> Add food
         </Link>
-        {entries.length > 0 && <SaveAsMealButton date={date} meal={meal} mealLabel={label} />}
+        {entries.length > 0 && <SaveAsMealButton date={date} meal={meal} mealLabel={label} entries={entries} />}
       </section>
     </Card>
   )

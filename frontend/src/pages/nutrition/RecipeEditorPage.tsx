@@ -1,14 +1,22 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router'
 import { ConfirmSheet } from '../../components/nutrition/ConfirmSheet'
-import { EditorHeader, EditorNotFound, FieldError } from '../../components/nutrition/library/EditorParts'
+import { type InvalidField, invalidAmong, invalidSummary, useFocusFirstInvalid } from '../../components/nutrition/invalid'
+import { useEditorDraft } from '../../components/nutrition/library/editorDraft'
+import { DraftNotice, EditorHeader, EditorNotFound, FieldError } from '../../components/nutrition/library/EditorParts'
 import { nullWhenMissing, useLeaveEditor } from '../../components/nutrition/library/editorNav'
+import { shortName } from '../../components/nutrition/library/foodLabel'
 import { NutrientPreview } from '../../components/nutrition/library/NutrientPreview'
 import { PortionListEditor } from '../../components/nutrition/library/PortionListEditor'
 import {
+  type PortionRow,
   blocksSave,
   draftFromItem,
+  draftRows,
+  draftsFromRows,
+  isPortionRows,
   parsePositive,
+  portionListId,
   recipePreview,
   toPortionsIn,
 } from '../../components/nutrition/library/portions'
@@ -23,6 +31,14 @@ const MAX_SERVINGS = 1000
 const MAX_COOKED_WEIGHT = 100000
 
 type Errors = Partial<Record<'name' | 'servings' | 'cooked_weight' | 'ingredients', string>>
+
+// What can stop a save, in the order of the screen: where the focus goes, and what the summary calls it.
+const INVALID: Record<keyof Errors, InvalidField> = {
+  name: { id: 'recipe-name', label: 'name' },
+  servings: { id: 'recipe-servings', label: 'servings' },
+  cooked_weight: { id: 'recipe-cooked-weight', label: 'cooked weight' },
+  ingredients: { id: portionListId('recipe'), label: 'ingredients' },
+}
 
 /** Create a recipe (/nutrition/recipes/new) or edit one (/nutrition/recipes/:recipeId). */
 export default function RecipeEditorPage() {
@@ -51,18 +67,65 @@ function SavedRecipe({ id }: { id: string }) {
   return <RecipeForm recipe={data} />
 }
 
-function RecipeForm({ recipe }: { recipe?: Recipe }) {
-  const leave = useLeaveEditor('recipes')
-  const [name, setName] = useState(recipe?.name ?? '')
-  const [servings, setServings] = useState(recipe ? String(recipe.servings) : '1')
-  const [cookedWeight, setCookedWeight] = useState(recipe?.cooked_weight == null ? '' : String(recipe.cooked_weight))
-  const [notes, setNotes] = useState(recipe?.notes ?? '')
+/** The form as text fields and rows: what is kept while it is not saved (editorDraft.ts). */
+interface RecipeFormValues {
+  name: string
+  servings: string
+  cookedWeight: string
+  notes: string
+  rows: PortionRow[]
+}
+
+const isFormValues = (value: unknown): value is RecipeFormValues => {
+  const form = value as Partial<RecipeFormValues> | null
+  return (
+    typeof form?.name === 'string' &&
+    typeof form.servings === 'string' &&
+    typeof form.cookedWeight === 'string' &&
+    typeof form.notes === 'string' &&
+    isPortionRows(form.rows)
+  )
+}
+
+/** The form as the editor shows it when nothing was kept: the recipe, or an empty form. */
+const startValues = (recipe?: Recipe): RecipeFormValues => ({
+  name: recipe?.name ?? '',
+  servings: recipe ? String(recipe.servings) : '1',
+  cookedWeight: recipe?.cooked_weight == null ? '' : String(recipe.cooked_weight),
+  notes: recipe?.notes ?? '',
   // An ingredient the API reports as not available has a food that was deleted (or is gone altogether).
-  const [drafts, setDrafts] = useState(() => (recipe?.ingredients ?? []).map((item) => draftFromItem(item, !item.available)))
+  rows: draftRows((recipe?.ingredients ?? []).map((item) => draftFromItem(item, !item.available))),
+})
+
+function RecipeForm({ recipe }: { recipe?: Recipe }) {
+  // "Start over" and "Discard changes" give a new copy of the form, which finds nothing kept.
+  const [copy, setCopy] = useState(0)
+  return <RecipeFields key={copy} recipe={recipe} onDiscard={() => setCopy((current) => current + 1)} />
+}
+
+function RecipeFields({ recipe, onDiscard }: { recipe?: Recipe; onDiscard: () => void }) {
+  const leave = useLeaveEditor('recipes')
+  const draft = useEditorDraft(`recipe:${recipe?.id ?? 'new'}`, recipe?.updated_at ?? null, isFormValues)
+  const [start] = useState(() => startValues(recipe))
+  const [startJson] = useState(() => JSON.stringify(start))
+  const opened = draft.kept ?? start
+  const [name, setName] = useState(opened.name)
+  const [servings, setServings] = useState(opened.servings)
+  const [cookedWeight, setCookedWeight] = useState(opened.cookedWeight)
+  const [notes, setNotes] = useState(opened.notes)
+  const [drafts, setDrafts] = useState(() => draftsFromRows(opened.rows))
   const [errors, setErrors] = useState<Errors>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const focusFirstInvalid = useFocusFirstInvalid()
+  const summary = invalidSummary(invalidAmong(INVALID, errors))
+
+  // Whatever differs from what the editor started with is kept until it is saved, deleted or given up.
+  const formJson = JSON.stringify({ name, servings, cookedWeight, notes, rows: draftRows(drafts) } satisfies RecipeFormValues)
+  useEffect(() => {
+    draft.keep(formJson === startJson ? null : formJson)
+  }, [draft, formJson, startJson])
 
   const servingsValue = parsePositive(servings, MAX_SERVINGS)
   const cookedValue = parsePositive(cookedWeight, MAX_COOKED_WEIGHT)
@@ -76,8 +139,10 @@ function RecipeForm({ recipe }: { recipe?: Recipe }) {
     if (cookedWeight.trim() && cookedValue == null)
       next.cooked_weight = `Enter a weight above 0 g and up to ${MAX_COOKED_WEIGHT} g, or leave it empty.`
     if (drafts.length === 0) next.ingredients = 'Add at least one ingredient.'
-    else if (drafts.some(blocksSave)) next.ingredients = 'Change or remove the marked ingredients before saving.'
+    else if (drafts.some((draft) => blocksSave(draft, 'recipe'))) next.ingredients = 'Change or remove the marked ingredients before saving.'
     setErrors(next)
+    // What is wrong is above the Save button, off the screen on a phone: go to it, and say so next to the button.
+    focusFirstInvalid(invalidAmong(INVALID, next))
     if (Object.keys(next).length || servingsValue == null) return
 
     const body = {
@@ -92,6 +157,7 @@ function RecipeForm({ recipe }: { recipe?: Recipe }) {
     setError('')
     try {
       await (recipe ? nutritionApi.updateRecipe(recipe.id, body) : nutritionApi.createRecipe(body))
+      draft.forget()
       leave()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save the recipe')
@@ -101,6 +167,16 @@ function RecipeForm({ recipe }: { recipe?: Recipe }) {
 
   return (
     <>
+      {draft.kept && (
+        <DraftNotice
+          text={recipe ? 'Your changes to this recipe were not saved yet. They are back.' : 'This is the recipe you had not saved yet.'}
+          discardLabel={recipe ? 'Discard changes' : 'Start over'}
+          onDiscard={() => {
+            draft.forget()
+            onDiscard()
+          }}
+        />
+      )}
       <Card className="space-y-4">
         <div>
           <TextField
@@ -184,6 +260,7 @@ function RecipeForm({ recipe }: { recipe?: Recipe }) {
       </Card>
 
       {error && <ErrorText>{error}</ErrorText>}
+      {summary && <ErrorText>{summary}</ErrorText>}
       <Button onClick={save} disabled={saving}>
         {saving ? 'Saving…' : 'Save recipe'}
       </Button>
@@ -196,11 +273,12 @@ function RecipeForm({ recipe }: { recipe?: Recipe }) {
       {recipe && deleting && (
         <ConfirmSheet
           title="Delete recipe?"
-          message={`Delete ${recipe.name}? Diary entries you already logged from it are kept.`}
+          message={`Delete ${shortName(recipe.name)}? Diary entries you already logged from it are kept.`}
           confirmLabel="Delete"
           onConfirm={async () => {
             // A recipe that is already gone (deleted on another device) counts as deleted.
             await nutritionApi.deleteRecipe(recipe.id).catch(nullWhenMissing)
+            draft.forget()
             leave()
           }}
           onClose={() => setDeleting(false)}

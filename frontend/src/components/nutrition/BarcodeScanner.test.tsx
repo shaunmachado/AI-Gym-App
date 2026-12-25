@@ -365,6 +365,59 @@ describe('BarcodeScanner', () => {
       expect(onDetected).toHaveBeenCalledTimes(1)
     })
 
+    it('leaves a paste into the barcode field alone when the clipboard has text as well as a picture', async () => {
+      pictureReader(async () => [COLA])
+      const onDetected = vi.fn()
+      render(<Scanner onDetected={onDetected} />)
+      const field = screen.getByLabelText('Type the barcode')
+      // Digits copied from a spreadsheet cell or a web page come with a picture of them.
+      const mixed = () => ({ clipboardData: { types: ['text/plain', 'text/html', 'Files'], files: [png()] } })
+
+      // In the field the digits are what was meant: the paste is left to the browser, and no picture is read.
+      expect(fireEvent.paste(field, mixed())).toBe(true)
+      await wait(50)
+      expect(createImageBitmap).not.toHaveBeenCalled()
+      expect(screen.queryByText('Reading the picture…')).not.toBeInTheDocument()
+      expect(onDetected).not.toHaveBeenCalled()
+
+      // Outside a field the text has nowhere to go: the picture is read.
+      expect(fireEvent.paste(document.body, mixed())).toBe(false)
+      await waitFor(() => expect(onDetected).toHaveBeenCalledTimes(1))
+
+      // A picture alone is read wherever the focus is, also in the field.
+      expect(fireEvent.paste(field, { clipboardData: { types: ['Files'], files: [png()] } })).toBe(false)
+      await waitFor(() => expect(onDetected).toHaveBeenCalledTimes(2))
+    })
+
+    it('reads a picture dropped beside the scanner, so that the browser does not open it in place of the app', async () => {
+      pictureReader(async () => [COLA])
+      const onDetected = vi.fn()
+      const { unmount } = render(
+        <>
+          <Scanner onDetected={onDetected} />
+          <p>Beside the scanner</p>
+        </>,
+      )
+      const beside = screen.getByText('Beside the scanner')
+
+      // Dragged text is still left to the browser.
+      expect(fireEvent.dragOver(beside, { dataTransfer: { types: ['text/plain'], files: [] } })).toBe(true)
+      expect(fireEvent.drop(beside, { dataTransfer: { types: ['text/plain'], files: [] } })).toBe(true)
+      // A dragged file is taken everywhere on the page; the dashed outline stays the scanner's own.
+      expect(fireEvent.dragOver(beside, dropped(png()))).toBe(false)
+      expect(document.querySelector('.outline-dashed')).not.toBeInTheDocument()
+      expect(fireEvent.drop(beside, dropped(png()))).toBe(false)
+
+      await waitFor(() => expect(onDetected).toHaveBeenCalledWith('5449000000996'))
+      expect(onDetected).toHaveBeenCalledTimes(1)
+
+      // Once the scanner is gone the page is the browser's again.
+      unmount()
+      expect(fireEvent.dragOver(document.body, dropped(png()))).toBe(true)
+      expect(fireEvent.drop(document.body, dropped(png()))).toBe(true)
+      expect(createImageBitmap).toHaveBeenCalledTimes(1)
+    })
+
     it('says what helps when no barcode is found, and keeps the typed fallback', async () => {
       pictureReader(async () => [])
       const onDetected = vi.fn()
@@ -440,6 +493,8 @@ describe('BarcodeScanner', () => {
       fireEvent.paste(document.body, { clipboardData: { files: [png()] } })
       expect(fireEvent.dragOver(onScanner, dropped(png()))).toBe(false) // still not handed to the browser
       fireEvent.drop(onScanner, dropped(png()))
+      // Beside the scanner too: not opened by the browser, and not read.
+      expect(fireEvent.drop(document.body, dropped(png()))).toBe(false)
       await wait(50)
 
       expect(createImageBitmap).not.toHaveBeenCalled()

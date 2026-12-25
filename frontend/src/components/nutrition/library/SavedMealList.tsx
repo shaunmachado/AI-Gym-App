@@ -70,6 +70,7 @@ export function SavedMealList() {
             onLogged={() => navigate('/nutrition')}
             note="This adds the meal to today’s diary."
             doneLabel="Show the diary"
+            editState={FROM_LIBRARY}
           />
         </Sheet>
       )}

@@ -5,4 +5,6 @@ import { afterEach, vi } from 'vitest'
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  // The recipe and saved-meal editors keep an unsaved draft here.
+  sessionStorage.clear()
 })

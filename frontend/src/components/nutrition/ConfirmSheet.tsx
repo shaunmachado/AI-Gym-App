@@ -31,8 +31,9 @@ export function ConfirmSheet({
   }
 
   return (
-    <Sheet title={title} onClose={onClose}>
-      <p className="text-neutral-200">{message}</p>
+    // Escape leaves the question alone while its action runs: closing then would hide the error if it fails.
+    <Sheet title={title} onClose={onClose} closeOnEscape={!busy}>
+      <p className="break-words text-neutral-200">{message}</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
       <div className="mt-5 flex gap-3">
         <SecondaryButton onClick={onClose} className="h-12 flex-1">

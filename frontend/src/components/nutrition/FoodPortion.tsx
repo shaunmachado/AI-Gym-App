@@ -31,12 +31,15 @@ export function FoodPortion({
   initialMeal,
   onLogged,
   onFix,
+  onStar,
 }: {
   food: Food
   date: string
   initialMeal: MealType
   onLogged: () => void
   onFix: () => void
+  /** The food was starred or unstarred here (or the API refused and it is as before again): for the caller that keeps the food. */
+  onStar?: (saved: boolean) => void
 }) {
   const start = defaultPortion(food)
   const [portion, setPortion] = useState<PortionValue>({ quantity: String(start.quantity), unit: start.unit })
@@ -87,7 +90,7 @@ export function FoodPortion({
             </Link>
           )}
         </div>
-        <StarButton food={food} className="-mt-2 -mr-2" />
+        <StarButton food={food} onToggle={onStar} className="-mt-2 -mr-2" />
       </div>
 
       {!food.complete && (

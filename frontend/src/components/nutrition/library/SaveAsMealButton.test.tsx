@@ -4,22 +4,22 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../services/api'
 import { nutritionApi } from '../../../services/nutrition'
-import { makePortionItem, makeSavedMeal } from '../../../test/nutritionFixtures'
-import type { SavedMeal } from '../../../types/nutrition'
+import { makeEntry, makeFood, makePortionItem, makeSavedMeal } from '../../../test/nutritionFixtures'
+import type { LogEntry, SavedMeal } from '../../../types/nutrition'
 import { SaveAsMealButton } from './SaveAsMealButton'
 
 const DATE = '2026-12-20'
 
-function renderButton() {
+function renderButton(entries: LogEntry[] = [makeEntry()]) {
   render(
     <MemoryRouter>
-      <SaveAsMealButton date={DATE} meal="breakfast" mealLabel="Breakfast" />
+      <SaveAsMealButton date={DATE} meal="breakfast" mealLabel="Breakfast" entries={entries} />
     </MemoryRouter>,
   )
 }
 
 async function openSheet() {
-  await userEvent.click(screen.getByRole('button', { name: 'Save as meal' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save as meal: breakfast' }))
   return screen.getByRole('dialog', { name: 'Save breakfast as a meal' })
 }
 
@@ -48,6 +48,62 @@ describe('Save as meal', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('says in its name which meal it saves, starting with the words on the button', () => {
+    renderButton()
+    const button = screen.getByRole('button', { name: 'Save as meal: breakfast' })
+    expect(button).toHaveTextContent('Save as meal')
+  })
+
+  it('says which entries were left out of the saved meal', async () => {
+    const milk = makeFood({ id: 8, name: 'Milk', brand: null, basis: 'ml', serving_size: null, serving_label: null })
+    const entries = [
+      makeEntry({ id: 1 }),
+      makeEntry({ id: 2, food_id: 12, food_name: 'Home-made hummus', brand: null, quantity: 30, unit: 'g', amount: 30 }),
+      makeEntry({ id: 3, food_id: 8, food_name: 'Milk', brand: null, basis: 'ml', quantity: 200, unit: 'ml', amount: 200 }),
+    ]
+    // The API kept the granola and the milk: the hummus was deleted since it was logged.
+    const saved = makeSavedMeal({
+      items: [makePortionItem({ quantity: 1, unit: 'serving', amount: 45 }), makePortionItem({ id: 2, food: milk, quantity: 200, unit: 'ml' })],
+    })
+    vi.spyOn(nutritionApi, 'saveMealFromLog').mockResolvedValue(saved)
+    renderButton(entries)
+
+    const dialog = await openSheet()
+    // Not "everything": what cannot be logged again is not saved.
+    expect(dialog).not.toHaveTextContent(/Everything logged/)
+    expect(dialog).toHaveTextContent('What is logged under breakfast on this day is saved as one meal')
+    expect(dialog).toHaveTextContent('An entry that cannot be logged again, because its food was deleted or changed, is left out.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save meal' }))
+
+    const status = await within(dialog).findByRole('status')
+    expect(status).toHaveTextContent('Saved “Usual breakfast” with 2 items.')
+    expect(status).toHaveTextContent(
+      '1 entry was left out because its food was deleted or its portion no longer fits the food: Home-made hummus.',
+    )
+  })
+
+  it('names every entry that was left out, also two of the same food', async () => {
+    const entries = [makeEntry({ id: 1 }), makeEntry({ id: 2 }), makeEntry({ id: 3, quantity: 2 }), makeEntry({ id: 4, food_id: null, food_name: 'Old cereal' })]
+    // Two entries are 1 serving of granola; only one of them is in the saved meal.
+    vi.spyOn(nutritionApi, 'saveMealFromLog').mockResolvedValue(makeSavedMeal({ items: [makePortionItem({ quantity: 1, unit: 'serving' })] }))
+    renderButton(entries)
+
+    const dialog = await openSheet()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save meal' }))
+    expect(await within(dialog).findByRole('status')).toHaveTextContent(
+      '3 entries were left out because their food was deleted or their portion no longer fits the food: Granola, Granola, Old cereal.',
+    )
+  })
+
+  it('says nothing about entries left out when all of them were saved', async () => {
+    vi.spyOn(nutritionApi, 'saveMealFromLog').mockResolvedValue(makeSavedMeal({ items: [makePortionItem({ quantity: 1, unit: 'serving' })] }))
+    renderButton()
+
+    const dialog = await openSheet()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save meal' }))
+    expect(await within(dialog).findByRole('status')).toHaveTextContent(/^Saved “Usual breakfast” with 1 item\. To eat it again, choose Saved meals when you add food\.$/)
   })
 
   it('saves under the suggested name when the user keeps it', async () => {

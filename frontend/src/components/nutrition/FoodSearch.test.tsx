@@ -133,7 +133,7 @@ describe('FoodSearch', () => {
 
     const [first, second, third] = within(await screen.findByRole('list', { name: 'Recent foods' })).getAllByRole('listitem')
     expect(within(first).getByText('Crunchy Co')).toBeInTheDocument()
-    expect(within(first).getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(first).getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(second).getByText('My food')).toBeInTheDocument()
     expect(within(second).getByRole('button', { name: 'Save Home-made hummus' })).toHaveAttribute('aria-pressed', 'false')
     expect(within(third).getByText('Recipe')).toBeInTheDocument()
@@ -146,17 +146,38 @@ describe('FoodSearch', () => {
     const save = vi.spyOn(nutritionApi, 'saveFood').mockResolvedValue(makeFood({ is_saved: true }))
     const { onPick } = renderSearch()
 
-    const star = await screen.findByRole('button', { name: 'Save Granola' })
+    const star = await screen.findByRole('button', { name: 'Save Granola, Crunchy Co' })
     expect(star.parentElement?.closest('button')).toBeNull()
     await userEvent.click(star)
 
     expect(save).toHaveBeenCalledWith(7)
     expect(onPick).not.toHaveBeenCalled()
-    expect(await screen.findByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
 
     // Picking it afterwards hands the food over as it is now: starred.
     await userEvent.click(screen.getByText('Granola'))
     expect(onPick).toHaveBeenCalledExactlyOnceWith({ ...granola, is_saved: true })
+  })
+
+  it('shows a star at once, so a food picked before the API answers is picked as starred, and takes it back when refused', async () => {
+    searchByScope({ all: [granola] })
+    let refuse!: (error: unknown) => void
+    vi.spyOn(nutritionApi, 'saveFood').mockReturnValue(new Promise<Food>((_, reject) => (refuse = reject)))
+    const onStar = vi.fn()
+    const { onPick } = renderSearch({ onStar })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Granola, Crunchy Co' }))
+    expect(onStar).toHaveBeenLastCalledWith(7, true)
+    // The API has not answered yet: the row is already the starred food.
+    await userEvent.click(screen.getByText('Granola'))
+    expect(onPick).toHaveBeenLastCalledWith({ ...granola, is_saved: true })
+
+    await act(async () => refuse(new ApiError(500, 'Server exploded')))
+    expect(onStar).toHaveBeenLastCalledWith(7, false)
+    expect(screen.getByRole('alert')).toHaveTextContent('Server exploded')
+    expect(screen.getByRole('button', { name: 'Save Granola, Crunchy Co' })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(screen.getByText('Granola'))
+    expect(onPick).toHaveBeenLastCalledWith(granola)
   })
 
   it('picks a food, and leaves the excluded food out', async () => {
@@ -167,6 +188,29 @@ describe('FoodSearch', () => {
     expect(onPick).toHaveBeenCalledExactlyOnceWith(granola)
     expect(screen.queryByText('Home-made hummus')).not.toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  })
+
+  it('says that the recipe being edited is left out, not that there are no recipes', async () => {
+    searchByScope({ all: [oats], recipes: [oats] })
+    renderSearch({ excludeFoodId: oats.id })
+    const onlyItself = 'The only food here is the recipe you are editing. A recipe cannot be an ingredient of itself.'
+
+    await userEvent.click(scopeButton('Recipes'))
+    expect(await screen.findByText(onlyItself)).toBeInTheDocument()
+    // The user has a recipe, the one on screen: "You have no recipes yet" would be wrong.
+    expect(screen.queryByText('You have no recipes yet. Make one in the food library.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+
+    // Searching for it by name finds it, and it is still left out: "no recipes match" would be wrong too.
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search foods' }), 'oats')
+    await waitFor(() => expect(nutritionApi.searchFoods).toHaveBeenLastCalledWith('oats', 100, 'recipes'))
+    expect(await screen.findByText(onlyItself)).toBeInTheDocument()
+    expect(screen.queryByText('No recipes match “oats”.')).not.toBeInTheDocument()
+
+    // A scope that has nothing at all keeps its own words.
+    await userEvent.click(scopeButton('My foods'))
+    expect(await screen.findByText('None of your own foods match “oats”.')).toBeInTheDocument()
+    expect(screen.queryByText(onlyItself)).not.toBeInTheDocument()
   })
 
   it('drops an answer that arrives after the scope changed', async () => {

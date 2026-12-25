@@ -31,6 +31,15 @@ function renderTab() {
 
 const list = () => screen.findByRole('list', { name: 'My foods' })
 
+/** A promise the test settles when it chooses, for a request that is still in flight. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
 describe('MyFoodsTab', () => {
   it('lists the hand-entered foods with their calories per 100', async () => {
     const search = vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([hummus, soup])
@@ -44,6 +53,25 @@ describe('MyFoodsTab', () => {
     expect(within(second).getByText('80 kcal per 100 g')).toBeInTheDocument()
     for (const name of ['Log Lentil soup', 'Edit Lentil soup', 'Delete Lentil soup'])
       expect(within(second).getByRole('button', { name })).toBeInTheDocument()
+  })
+
+  it('names the buttons of two foods with the same name by their brand, and the delete question too', async () => {
+    const alpha = makeCustomFood({ id: 21, name: 'Greek yogurt', brand: 'Alpha' })
+    const beta = makeCustomFood({ id: 22, name: 'Greek yogurt', brand: 'Beta' })
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([alpha, beta])
+    renderTab()
+
+    expect(within(await list()).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Log Greek yogurt, Alpha',
+      'Edit Greek yogurt, Alpha',
+      'Delete Greek yogurt, Alpha',
+      'Log Greek yogurt, Beta',
+      'Edit Greek yogurt, Beta',
+      'Delete Greek yogurt, Beta',
+    ])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Greek yogurt, Beta' }))
+    expect(screen.getByRole('dialog', { name: 'Delete food?' })).toHaveTextContent('Delete Greek yogurt, Beta?')
   })
 
   it('opens the Add food screen on the portion step of the food that is logged', async () => {
@@ -104,7 +132,7 @@ describe('MyFoodsTab', () => {
     const update = vi.spyOn(nutritionApi, 'updateFood').mockResolvedValue(renamed)
     renderTab()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit Home-made hummus' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Home-made hummus, Deli corner' }))
     const dialog = screen.getByRole('dialog', { name: 'Edit food' })
     const name = within(dialog).getByLabelText('Name')
     expect(name).toHaveValue('Home-made hummus')
@@ -126,9 +154,9 @@ describe('MyFoodsTab', () => {
     const remove = vi.spyOn(nutritionApi, 'deleteFood').mockResolvedValue(undefined)
     renderTab()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus, Deli corner' }))
     let dialog = screen.getByRole('dialog', { name: 'Delete food?' })
-    expect(dialog).toHaveTextContent('Delete Home-made hummus?')
+    expect(dialog).toHaveTextContent('Delete Home-made hummus, Deli corner?')
     expect(dialog).toHaveTextContent('Diary entries you already logged with it are kept.')
     expect(remove).not.toHaveBeenCalled()
 
@@ -137,7 +165,7 @@ describe('MyFoodsTab', () => {
     expect(remove).not.toHaveBeenCalled()
     expect(screen.getByText('Home-made hummus')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Delete Home-made hummus' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Home-made hummus, Deli corner' }))
     dialog = screen.getByRole('dialog', { name: 'Delete food?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
@@ -155,7 +183,7 @@ describe('MyFoodsTab', () => {
     vi.spyOn(nutritionApi, 'deleteFood').mockResolvedValue(undefined)
     renderTab()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus, Deli corner' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
@@ -168,12 +196,86 @@ describe('MyFoodsTab', () => {
     expect(screen.getByText('Lentil soup')).toBeInTheDocument()
   })
 
+  it('shows a changed food at once, so that a second edit starts from what was saved', async () => {
+    const renamed = { ...hummus, name: 'Hummus' }
+    const reloaded = deferred<Food[]>()
+    // Every list after the first is held back: the one asked for after each of the two saves.
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValueOnce([hummus, soup]).mockReturnValue(reloaded.promise)
+    const update = vi.spyOn(nutritionApi, 'updateFood').mockResolvedValue(renamed)
+    renderTab()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Home-made hummus, Deli corner' }))
+    let dialog = screen.getByRole('dialog', { name: 'Edit food' })
+    await userEvent.clear(within(dialog).getByLabelText('Name'))
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Hummus')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // The list is still on its way back: the row already shows the food as it was saved.
+    const [first] = within(await list()).getAllByRole('listitem')
+    expect(within(first).getByText('Hummus')).toBeInTheDocument()
+    expect(screen.queryByText('Home-made hummus')).not.toBeInTheDocument()
+
+    // Editing it again in the meantime starts from the saved food, and so does not undo the first change.
+    await userEvent.click(within(first).getByRole('button', { name: 'Edit Hummus, Deli corner' }))
+    dialog = screen.getByRole('dialog', { name: 'Edit food' })
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Hummus')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    expect(update).toHaveBeenLastCalledWith(12, expect.objectContaining({ name: 'Hummus' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await act(async () => reloaded.resolve([renamed, soup]))
+    expect(within(await list()).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('drops a deleted food at once, without waiting for the list', async () => {
+    const reloaded = deferred<Food[]>()
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValueOnce([hummus, soup]).mockReturnValueOnce(reloaded.promise)
+    vi.spyOn(nutritionApi, 'deleteFood').mockResolvedValue(undefined)
+    renderTab()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus, Deli corner' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // The list has not come back yet: the deleted row, with its Log, Edit and Delete buttons, is already gone.
+    expect(screen.queryByText('Home-made hummus')).not.toBeInTheDocument()
+    expect(within(await list()).getAllByRole('listitem')).toHaveLength(1)
+
+    await act(async () => reloaded.resolve([soup]))
+    expect(screen.getByText('Lentil soup')).toBeInTheDocument()
+  })
+
+  it('works with the keyboard: the focus goes into the sheet, stays there, and comes back when Escape closes it', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([hummus, soup])
+    const update = vi.spyOn(nutritionApi, 'updateFood')
+    renderTab()
+
+    const edit = await screen.findByRole('button', { name: 'Edit Home-made hummus, Deli corner' })
+    edit.focus()
+    await userEvent.keyboard('{Enter}')
+    const dialog = screen.getByRole('dialog', { name: 'Edit food' })
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    // Backwards from the start of the sheet comes its last button, not a button of the list behind it,
+    // and forwards from the last one comes the first.
+    await userEvent.tab({ shift: true })
+    expect(within(dialog).getByRole('button', { name: 'Save changes' })).toHaveFocus()
+    await userEvent.tab()
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(edit).toHaveFocus()
+    expect(update).not.toHaveBeenCalled()
+  })
+
   it('shows why a delete failed and keeps the food', async () => {
     const search = vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([hummus])
     vi.spyOn(nutritionApi, 'deleteFood').mockRejectedValue(new ApiError(500, 'Server exploded'))
     renderTab()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus, Deli corner' }))
     const dialog = screen.getByRole('dialog', { name: 'Delete food?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
@@ -187,7 +289,7 @@ describe('MyFoodsTab', () => {
     vi.spyOn(nutritionApi, 'deleteFood').mockRejectedValue(new ApiError(404, 'Food not found'))
     renderTab()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Home-made hummus, Deli corner' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -212,10 +314,18 @@ describe('MyFoodsTab', () => {
     expect(await screen.findByText('None of your foods match “humzz”.')).toBeInTheDocument()
     expect(screen.queryByText('No foods of your own yet.')).not.toBeInTheDocument()
 
-    // The box stays while the whole list is on its way back.
+    // The box stays while the whole list is on its way back: the same box, with the cursor still in it.
+    const whole = deferred<Food[]>()
+    search.mockReturnValueOnce(whole.promise)
     await userEvent.clear(filter)
-    expect(screen.getByRole('searchbox', { name: 'Filter my foods' })).toBeInTheDocument()
-    await waitFor(async () => expect(within(await list()).getAllByRole('listitem')).toHaveLength(8))
+    expect(search).toHaveBeenLastCalledWith('', 100, 'custom')
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(filter).toBeInTheDocument()
+    expect(filter).toHaveFocus()
+
+    await act(async () => whole.resolve(eight))
+    expect(within(await list()).getAllByRole('listitem')).toHaveLength(8)
+    expect(filter).toBeInTheDocument()
   })
 
   it('has no filter box for a short list', async () => {

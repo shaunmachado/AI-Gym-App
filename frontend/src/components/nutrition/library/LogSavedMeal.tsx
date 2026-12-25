@@ -7,8 +7,10 @@ import type { LogSavedMealResult, MealType, SavedMeal } from '../../../types/nut
 import { Button, ErrorText, SecondaryButton } from '../../ui'
 import { MEALS, fmtKcal, mealLabel } from '../portion'
 import { Segmented } from '../Segmented'
+import type { EditorState } from './editorNav'
 import { savedMealUrl } from './links'
 import { itemProblem, macroLine, portionText, problemText } from './portions'
+import { useMounted } from './useMounted'
 
 const countItems = (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`
 
@@ -23,6 +25,7 @@ export function LogSavedMeal({
   note,
   doneLabel = 'Continue',
   onChooseAnother,
+  editState,
 }: {
   savedMeal: SavedMeal
   date: string
@@ -33,11 +36,14 @@ export function LogSavedMeal({
   doneLabel?: string
   /** Offer to pick a different meal, until this one is logged. */
   onChooseAnother?: () => void
+  /** Router state for "Edit this meal": FROM_LIBRARY where this is shown inside the library. */
+  editState?: EditorState
 }) {
   const [meal, setMeal] = useState(initialMeal)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<LogSavedMealResult | null>(null)
+  const mounted = useMounted()
   const unavailable = savedMeal.items.filter((item) => !item.available).length
   const loggable = unavailable < savedMeal.items.length
 
@@ -47,6 +53,8 @@ export function LogSavedMeal({
     setError('')
     try {
       const logged = await nutritionApi.logSavedMeal(savedMeal.id, { eaten_on: date, meal })
+      // The user left while it was being logged: they are somewhere else, and `onLogged` would take them away from there.
+      if (!mounted.current) return
       if (logged.skipped.length === 0) onLogged()
       else setResult(logged)
     } catch (err) {
@@ -129,6 +137,7 @@ export function LogSavedMeal({
           </p>
           <Link
             to={savedMealUrl(savedMeal.id)}
+            state={editState}
             className="flex h-11 items-center justify-center rounded-xl border border-line text-sm font-medium text-neutral-200
               hover:border-neutral-500"
           >

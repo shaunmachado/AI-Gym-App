@@ -42,9 +42,24 @@ describe('SavedFoodsTab', () => {
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     expect(within(first).getByText('Granola')).toBeInTheDocument()
     expect(within(first).getByText('450 kcal per 100 g · Crunchy Co')).toBeInTheDocument()
-    expect(within(first).getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(first).getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(second).getByText('166 kcal per 100 g · My food')).toBeInTheDocument()
     expect(within(third).getByText('450 kcal per 100 g · Recipe')).toBeInTheDocument()
+  })
+
+  it('names the buttons of two foods with the same name by their brand', async () => {
+    const alpha = makeFood({ id: 21, name: 'Greek yogurt', brand: 'Alpha', is_saved: true })
+    const beta = makeFood({ id: 22, name: 'Greek yogurt', brand: 'Beta', is_saved: true })
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([alpha, beta])
+    renderTab()
+
+    const list = await screen.findByRole('list', { name: 'Saved foods' })
+    expect(within(list).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Log Greek yogurt, Alpha',
+      'Remove Greek yogurt, Alpha from saved',
+      'Log Greek yogurt, Beta',
+      'Remove Greek yogurt, Beta from saved',
+    ])
   })
 
   it('opens the Add food screen on the portion step of the food that is logged', async () => {
@@ -62,17 +77,17 @@ describe('SavedFoodsTab', () => {
     renderTab()
 
     const [first, second] = await rows()
-    await userEvent.click(within(first).getByRole('button', { name: 'Remove Granola from saved' }))
+    await userEvent.click(within(first).getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' }))
 
     expect(unsave).toHaveBeenCalledExactlyOnceWith(7)
     expect(await within(first).findByText('Removed from saved. Tap the star to keep it.')).toBeInTheDocument()
-    expect(within(first).getByRole('button', { name: 'Save Granola' })).toHaveAttribute('aria-pressed', 'false')
+    expect(within(first).getByRole('button', { name: 'Save Granola, Crunchy Co' })).toHaveAttribute('aria-pressed', 'false')
     expect(within(second).getByRole('button', { name: 'Remove Home-made hummus from saved' })).toHaveAttribute('aria-pressed', 'true')
 
-    await userEvent.click(within(first).getByRole('button', { name: 'Save Granola' }))
+    await userEvent.click(within(first).getByRole('button', { name: 'Save Granola, Crunchy Co' }))
     expect(save).toHaveBeenCalledExactlyOnceWith(7)
     expect(await within(first).findByText('450 kcal per 100 g · Crunchy Co')).toBeInTheDocument()
-    expect(within(first).getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(first).getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('keeps the food saved and shows the API message when taking it off fails', async () => {
@@ -81,10 +96,10 @@ describe('SavedFoodsTab', () => {
     renderTab()
 
     const [row] = await rows()
-    await userEvent.click(within(row).getByRole('button', { name: 'Remove Granola from saved' }))
+    await userEvent.click(within(row).getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' }))
 
     expect(await within(row).findByRole('alert')).toHaveTextContent('Server exploded')
-    expect(within(row).getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(row).getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(row).getByText('450 kcal per 100 g · Crunchy Co')).toBeInTheDocument()
   })
 

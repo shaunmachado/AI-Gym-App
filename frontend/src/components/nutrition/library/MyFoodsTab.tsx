@@ -7,7 +7,7 @@ import { ErrorText, SecondaryButton, Sheet } from '../../ui'
 import { ConfirmSheet } from '../ConfirmSheet'
 import { FoodForm } from '../FoodForm'
 import { initialFoodValues } from '../foodValues'
-import { per100Label, shortName } from './foodLabel'
+import { nameWithBrand, per100Label, shortName } from './foodLabel'
 import { LogFoodButton } from './LogFoodButton'
 import { useFoodList } from './useFoodList'
 
@@ -20,7 +20,7 @@ type Overlay = { kind: 'create' } | { kind: 'edit'; food: Food } | { kind: 'dele
 /** Library tab: the user's hand-entered foods, with create, edit and delete. */
 export function MyFoodsTab() {
   const [filter, setFilter] = useState('')
-  const { foods, error, loading, reload } = useFoodList('custom', filter, LIMIT)
+  const { foods, error, loading, reload, patch, remove } = useFoodList('custom', filter, LIMIT)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [filterShown, setFilterShown] = useState(false)
   const filtering = filter.trim() !== ''
@@ -29,6 +29,9 @@ export function MyFoodsTab() {
   if (!filterShown && !filtering && foods && foods.length >= FILTER_FROM) setFilterShown(true)
 
   const close = () => setOverlay(null)
+  // The list is asked for again after every change (its order and the filter are the API's). Until it
+  // is back the old one stays on screen, so a changed or deleted row is put right in it at once: a row
+  // that still showed the old food could be edited again from the old values, or deleted twice.
   const changed = () => {
     close()
     reload()
@@ -98,7 +101,7 @@ export function MyFoodsTab() {
                 <button
                   type="button"
                   onClick={() => setOverlay({ kind: 'edit', food })}
-                  aria-label={`Edit ${food.name}`}
+                  aria-label={`Edit ${nameWithBrand(food)}`}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2"
                 >
                   <Pencil size={18} aria-hidden />
@@ -106,7 +109,7 @@ export function MyFoodsTab() {
                 <button
                   type="button"
                   onClick={() => setOverlay({ kind: 'delete', food })}
-                  aria-label={`Delete ${food.name}`}
+                  aria-label={`Delete ${nameWithBrand(food)}`}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-red-300"
                 >
                   <Trash2 size={18} aria-hidden />
@@ -135,19 +138,31 @@ export function MyFoodsTab() {
       )}
       {overlay?.kind === 'edit' && (
         <Sheet title="Edit food" onClose={close}>
-          <FoodForm initial={initialFoodValues(overlay.food)} editing={overlay.food} onSaved={changed} onCancel={close} />
+          <FoodForm
+            initial={initialFoodValues(overlay.food)}
+            editing={overlay.food}
+            onSaved={(food) => {
+              patch(food.id, food)
+              changed()
+            }}
+            onCancel={close}
+          />
         </Sheet>
       )}
       {overlay?.kind === 'delete' && (
         <ConfirmSheet
           title="Delete food?"
-          message={`Delete ${shortName(overlay.food.name)}? It leaves your foods and the search. Diary entries you already logged with it are kept.`}
+          // The brand goes along: two foods can have the same name, and this says which one goes.
+          message={`Delete ${shortName(overlay.food.name)}${
+            overlay.food.brand ? `, ${shortName(overlay.food.brand)}` : ''
+          }? It leaves your foods and the search. Diary entries you already logged with it are kept.`}
           confirmLabel="Delete"
           onConfirm={async () => {
             // A food that is already gone (deleted on another device) counts as deleted.
             await nutritionApi.deleteFood(overlay.food.id).catch((err: unknown) => {
               if (!(err instanceof ApiError && err.status === 404)) throw err
             })
+            remove(overlay.food.id)
             changed()
           }}
           onClose={close}

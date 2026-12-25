@@ -33,6 +33,31 @@ def test_create_validation(client, db):
     assert custom.status_code == 201 and custom.json()["custom"] == {"neck": 38.5}
 
 
+def test_custom_values_must_be_finite_numbers_from_0_to_10000(client, db):
+    """JSON can carry NaN and 1e999. Neither is a measurement, and the json column cannot hold NaN."""
+    headers, _ = make_user(client, db, "body-nan@example.com")
+    as_json = headers | {"content-type": "application/json"}
+    entry = client.post(URL, headers=headers, json={"custom": {"neck": 38.5}}).json()
+    for number in (b"NaN", b"1e999", b"Infinity", b"-Infinity"):
+        body = b'{"custom": {"neck": %s}}' % number
+        created = client.post(URL, content=body, headers=as_json)
+        patched = client.patch(f"{URL}/{entry['id']}", content=body, headers=as_json)
+        assert (created.status_code, patched.status_code) == (422, 422), number
+        # One sentence: the usual list of errors would have to repeat a number JSON cannot carry.
+        assert "not finite" in created.json()["detail"] and "not finite" in patched.json()["detail"]
+    page = client.get(URL, headers=headers).json()
+    assert page["total"] == 1 and page["items"][0]["custom"] == {"neck": 38.5}
+
+    # Both ends of the range are measurements; a cent outside it is not.
+    ends = client.post(URL, headers=headers, json={"custom": {"low": 0, "high": 10000}})
+    assert ends.status_code == 201 and ends.json()["custom"] == {"low": 0, "high": 10000}
+    assert client.post(URL, headers=headers, json={"custom": {"low": -0.01}}).status_code == 422
+    assert client.post(URL, headers=headers, json={"custom": {"high": 10000.01}}).status_code == 422
+    for cleared in (None, {}):
+        patched = client.patch(f"{URL}/{ends.json()['id']}", headers=headers, json={"custom": cleared, "waist": 33})
+        assert patched.status_code == 200 and patched.json()["custom"] == {}
+
+
 def test_list_update_delete(client, db):
     headers, _ = make_user(client, db, "body-crud@example.com")
     older = client.post(URL, headers=headers, json={"body_weight": 182, "measured_at": "2026-12-01T08:00:00Z"}).json()

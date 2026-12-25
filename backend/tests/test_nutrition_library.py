@@ -736,6 +736,74 @@ def test_log_a_recipe_by_serving_and_by_grams(client, auth_headers, oats, milk, 
     assert names(fetch(client, auth_headers, "/foods")) == ["Porridge"]  # recently logged
 
 
+def test_a_logged_recipe_serving_comes_from_the_rounded_food_not_from_per_serving(client, auth_headers, oats):
+    """A pot of porridge: 300 g of oats cooked to 2150 g, which is two servings of 1075 g.
+
+    An entry is per_100 * amount / 100 whatever the food is, so with a serving this heavy the
+    rounding of the recipe's per-100 values is in it 10.75 times (docs/nutrition-api.md, Recipes).
+    """
+    recipe = make_recipe(client, auth_headers, portion(oats, 300), servings="2", cooked_weight="2150")
+    food = recipe["food"]
+    assert recipe["totals"] == nutrients(energy_kcal=1140.0, protein_g=39.0, carbs_g=180.0, fat_g=21.0)
+    assert recipe["per_serving"] == nutrients(energy_kcal=570.0, protein_g=19.5, carbs_g=90.0, fat_g=10.5)
+    assert food["serving_size"] == 1075.0
+    # Totals / 21.5.
+    assert food["per_100"] == nutrients(
+        energy_kcal=53.02,  # 53.0233
+        protein_g=1.81,  # 1.8140
+        carbs_g=8.37,  # 8.3721
+        fat_g=0.98,  # 0.9767
+    )
+
+    one = logged(client, auth_headers, food["id"], 1, unit="serving")
+    assert one["amount"] == 1075.0 and one["per_100"] == food["per_100"]
+    # per_100 * 10.75: two to four hundredths away from per_serving.
+    assert one["nutrients"] == nutrients(
+        energy_kcal=569.97,  # 569.965
+        protein_g=19.46,  # 19.4575
+        carbs_g=89.98,  # 89.9775
+        fat_g=10.54,  # 10.535
+    )
+    # per_100 * 21.5: both servings in one entry are not quite the whole pot either.
+    both = logged(client, auth_headers, food["id"], 2, unit="serving")
+    assert both["amount"] == 2150.0
+    assert both["nutrients"] == nutrients(
+        energy_kcal=1139.93,
+        protein_g=38.92,  # 38.915
+        carbs_g=179.96,  # 179.955
+        fat_g=21.07,
+    )
+    # Changing the entry to one serving works it out the same way as logging one serving does.
+    edited = client.patch(f"{API}/log/{both['id']}", json={"quantity": "1"}, headers=auth_headers)
+    assert edited.status_code == 200 and edited.json()["nutrients"] == one["nutrients"]
+
+
+@pytest.mark.parametrize(
+    ("grams", "servings", "cooked_weight", "kcal_apart"),
+    [
+        (300, "2", "2150", "0.03"),  # the pot of porridge above
+        (100, "3", None, "0.02"),  # a serving of 33.33 g: here it is the rounding of the serving size
+        (7, "1", "10000", "0.4"),  # the largest serving there is: 26.6 kcal a serving, logged as 27
+        (1, "10", "100000", "0.38"),  # 0.0038 kcal per 100 g is kept as 0, so a serving is logged as 0 kcal
+    ],
+)
+def test_a_logged_recipe_serving_is_as_close_to_per_serving_as_the_contract_says(
+    client, auth_headers, oats, grams, servings, cooked_weight, kcal_apart
+):
+    """At most 0.01 + 0.00005 * (serving size + per-100 value) apart for each nutrient."""
+    recipe = make_recipe(client, auth_headers, portion(oats, grams), servings=servings, cooked_weight=cooked_weight)
+    food = recipe["food"]
+    serving = logged(client, auth_headers, food["id"], 1, unit="serving")
+
+    def apart(nutrient: str) -> Decimal:
+        return abs(Decimal(str(serving["nutrients"][nutrient])) - Decimal(str(recipe["per_serving"][nutrient])))
+
+    assert apart("energy_kcal") == Decimal(kcal_apart)
+    for nutrient in ("energy_kcal", "protein_g", "carbs_g", "fat_g"):
+        size_and_value = Decimal(str(food["serving_size"])) + Decimal(str(food["per_100"][nutrient]))
+        assert apart(nutrient) <= Decimal("0.01") + Decimal("0.00005") * size_and_value, nutrient
+
+
 def test_replacing_a_recipe_keeps_its_food(client, auth_headers, oats, milk):
     recipe = make_recipe(client, auth_headers, portion(oats, 100), cooked_weight="90", notes="Old")
     food_id = recipe["food"]["id"]

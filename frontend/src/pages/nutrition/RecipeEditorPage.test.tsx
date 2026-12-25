@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -38,10 +38,15 @@ function Where() {
 function renderEditor(path: string, state?: unknown) {
   function BackButton() {
     const navigate = useNavigate()
-    return <button onClick={() => navigate(-1)}>Phone back</button>
+    return (
+      <>
+        <button onClick={() => navigate(-1)}>Phone back</button>
+        <button onClick={() => navigate(1)}>Phone forward</button>
+      </>
+    )
   }
   const entries = state ? ['/home', '/nutrition/library?tab=recipes', { pathname: path, state }] : ['/home', path]
-  render(
+  return render(
     <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
       <BackButton />
       <Routes>
@@ -210,6 +215,51 @@ describe('New recipe', () => {
     expect(perServing().getAllByText('– g')).toHaveLength(2)
   })
 
+  it('says next to Save what stops the save, and moves the focus to the first thing that is wrong', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola])
+    const create = vi.spyOn(nutritionApi, 'createRecipe').mockResolvedValue(makeRecipe())
+    renderEditor('/nutrition/recipes/new')
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    const summary = () => screen.getByText(/^Not saved\./)
+    const name = screen.getByLabelText('Name')
+    const servings = screen.getByLabelText('Servings')
+    const cooked = screen.getByLabelText('Cooked weight (g, optional)')
+
+    await userEvent.clear(servings)
+    await userEvent.type(cooked, 'heavy')
+    await save()
+    // The fields are above the Save button, off the screen on a phone: the summary beside the button is announced.
+    expect(summary()).toHaveAttribute('role', 'alert')
+    expect(summary()).toHaveTextContent('Not saved. Check: name, servings, cooked weight, ingredients.')
+    expect(name).toHaveFocus()
+    expect(name).toHaveAccessibleDescription('Enter a name.')
+
+    await userEvent.type(name, 'Morning oats')
+    await save()
+    expect(summary()).toHaveTextContent('Not saved. Check: servings, cooked weight, ingredients.')
+    expect(servings).toHaveFocus()
+
+    await userEvent.type(servings, '2')
+    await save()
+    expect(cooked).toHaveFocus()
+    expect(cooked).toHaveAccessibleDescription(/Weigh the finished dish.*Enter a weight above 0 g/)
+
+    await userEvent.clear(cooked)
+    await save()
+    expect(summary()).toHaveTextContent('Not saved. Check: ingredients.')
+    const list = screen.getByRole('region', { name: 'Ingredients' })
+    expect(list).toHaveFocus()
+    expect(list).toHaveAccessibleDescription('Add at least one ingredient.')
+    expect(create).not.toHaveBeenCalled()
+
+    // Putting the list right takes its message and the summary away again.
+    const dialog = await pickIngredient('Granola')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add to recipe' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await save()
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
   it('asks for a name, servings above zero and at least one ingredient before saving', async () => {
     vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola])
     const create = vi.spyOn(nutritionApi, 'createRecipe').mockResolvedValue(makeRecipe())
@@ -224,7 +274,7 @@ describe('New recipe', () => {
     expect(screen.getByText('Enter a name.')).toBeInTheDocument()
     expect(screen.getByText(/Enter how many servings the recipe makes/)).toBeInTheDocument()
     expect(screen.getByText(/Enter a weight above 0 g/)).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('Add at least one ingredient.')
+    expect(screen.getByText('Add at least one ingredient.')).toHaveAttribute('role', 'alert')
     expect(screen.getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true')
     expect(servings).toHaveAttribute('aria-invalid', 'true')
     expect(create).not.toHaveBeenCalled()
@@ -317,6 +367,181 @@ describe('New recipe', () => {
 
     await act(async () => pending.resolve(makeRecipe()))
     expect(await screen.findByTestId('location')).toBeInTheDocument()
+  })
+})
+
+describe('An unsaved recipe', () => {
+  const back = () => userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
+  const forward = () => userEvent.click(screen.getByRole('button', { name: 'Phone forward' }))
+  const recipe = makeRecipe({ ingredients: [makePortionItem(), milkItem] })
+
+  it('is still there when the user leaves a new recipe and comes back, and is gone once it is saved', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola, milk])
+    const create = vi.spyOn(nutritionApi, 'createRecipe').mockResolvedValue(makeRecipe())
+    renderEditor('/nutrition/recipes/new', FROM_LIBRARY)
+    // Nothing was kept yet, so nothing says so.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Name'), 'Morning oats')
+    await userEvent.clear(screen.getByLabelText('Servings'))
+    await userEvent.type(screen.getByLabelText('Servings'), '4')
+    await userEvent.type(screen.getByLabelText('Cooked weight (g, optional)'), '500')
+    await userEvent.type(screen.getByLabelText('Notes (optional)'), 'Soak overnight.')
+    await addGranolaAndMilk()
+
+    // Back to the list by mistake, and into the editor again.
+    await back()
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    await forward()
+
+    expect(screen.getByRole('status')).toHaveTextContent('This is the recipe you had not saved yet.')
+    expect(screen.getByLabelText('Name')).toHaveValue('Morning oats')
+    expect(screen.getByLabelText('Servings')).toHaveValue('4')
+    expect(screen.getByLabelText('Cooked weight (g, optional)')).toHaveValue('500')
+    expect(screen.getByLabelText('Notes (optional)')).toHaveValue('Soak overnight.')
+    const list = within(screen.getByRole('region', { name: 'Ingredients' }))
+    expect(list.getByText('1.5 servings (67.5 g) · 304 kcal · Crunchy Co')).toBeInTheDocument()
+    expect(list.getByText('200 ml · 92 kcal')).toBeInTheDocument()
+
+    // The rows that came back can be changed like any other.
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Milk' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    expect(create).toHaveBeenCalledWith({
+      name: 'Morning oats',
+      servings: 4,
+      cooked_weight: 500,
+      notes: 'Soak overnight.',
+      ingredients: [{ food_id: 7, quantity: 1.5, unit: 'serving' }],
+    })
+
+    // Saved: the next new recipe starts empty.
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+    await forward()
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('survives a reload of the page', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola, milk])
+    const first = renderEditor('/nutrition/recipes/new')
+    await userEvent.type(screen.getByLabelText('Name'), 'Morning oats')
+    await addGranolaAndMilk()
+    first.unmount()
+
+    renderEditor('/nutrition/recipes/new')
+    expect(screen.getByLabelText('Name')).toHaveValue('Morning oats')
+    expect(within(screen.getByRole('region', { name: 'Ingredients' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(whole().getByText('395.8')).toBeInTheDocument() // 303.75 + 92, as before the reload
+  })
+
+  it('starts over when the user asks to', async () => {
+    const first = renderEditor('/nutrition/recipes/new')
+    await userEvent.type(screen.getByLabelText('Name'), 'Morning oats')
+    first.unmount()
+
+    renderEditor('/nutrition/recipes/new')
+    expect(screen.getByLabelText('Name')).toHaveValue('Morning oats')
+    await userEvent.click(screen.getByRole('button', { name: 'Start over' }))
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+    expect(screen.getByLabelText('Servings')).toHaveValue('1')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('keeps changes to a saved recipe across leaving, and gives the saved recipe back when they are discarded', async () => {
+    const load = vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(recipe)
+    renderEditor('/nutrition/recipes/3', FROM_LIBRARY)
+
+    const name = await screen.findByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Overnight oats with berries')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Milk' }))
+    await back()
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    await forward()
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('Overnight oats with berries')
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('status')).toHaveTextContent('Your changes to this recipe were not saved yet. They are back.')
+    expect(within(screen.getByRole('region', { name: 'Ingredients' })).getAllByRole('listitem')).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(screen.getByLabelText('Name')).toHaveValue('Overnight oats')
+    expect(within(screen.getByRole('region', { name: 'Ingredients' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('is not kept when nothing was changed, or when a change was put back', async () => {
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(recipe)
+    renderEditor('/nutrition/recipes/3')
+
+    const name = await screen.findByLabelText('Name')
+    expect(sessionStorage).toHaveLength(0)
+    await userEvent.type(name, '!')
+    expect(sessionStorage).toHaveLength(1)
+    await userEvent.type(name, '{Backspace}')
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('gives way to the recipe as it was saved somewhere else in the meantime', async () => {
+    const newer = { ...recipe, name: 'Oats, the new way', updated_at: '2026-12-21T08:00:00Z' }
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValueOnce(recipe).mockResolvedValue(newer)
+    const first = renderEditor('/nutrition/recipes/3')
+    const name = await screen.findByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'My change')
+    first.unmount()
+
+    // The changes were made to a recipe that is no longer what is saved: putting them back would undo the other save.
+    renderEditor('/nutrition/recipes/3')
+    expect(await screen.findByLabelText('Name')).toHaveValue('Oats, the new way')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('is gone once the recipe is deleted', async () => {
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(recipe)
+    vi.spyOn(nutritionApi, 'deleteRecipe').mockResolvedValue(undefined)
+    renderEditor('/nutrition/recipes/3', FROM_LIBRARY)
+
+    await userEvent.type(await screen.findByLabelText('Name'), ' with berries')
+    expect(sessionStorage).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete recipe' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Delete recipe?' })).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('stays when a save fails, and does not come back as a draft of something else', async () => {
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(recipe)
+    vi.spyOn(nutritionApi, 'updateRecipe').mockRejectedValue(new ApiError(500, 'Server exploded'))
+    const first = renderEditor('/nutrition/recipes/3')
+    await userEvent.type(await screen.findByLabelText('Name'), ' with berries')
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server exploded')
+    first.unmount()
+
+    // A new recipe does not get the changes that were made to this one.
+    const other = renderEditor('/nutrition/recipes/new')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+    other.unmount()
+
+    renderEditor('/nutrition/recipes/3')
+    expect(await screen.findByLabelText('Name')).toHaveValue('Overnight oats with berries')
+  })
+
+  it('opens the editor as usual when what was kept cannot be read', async () => {
+    sessionStorage.setItem('nutrition-draft:0:recipe:new', '{"v":1,"base":null,"form":"{\\"name\\":3}"}')
+    renderEditor('/nutrition/recipes/new')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    sessionStorage.setItem('nutrition-draft:0:recipe:new', 'not json')
+    cleanup()
+    renderEditor('/nutrition/recipes/new')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
   })
 })
 
@@ -456,7 +681,7 @@ describe('Edit recipe', () => {
     expect(whole().getByText('–')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Change or remove the marked ingredients before saving.')
+    expect(screen.getByText('Change or remove the marked ingredients before saving.')).toHaveAttribute('role', 'alert')
     expect(update).not.toHaveBeenCalled()
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove Old cereal' }))
@@ -491,6 +716,17 @@ describe('Edit recipe', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/nutrition/library?tab=recipes')
     await userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
+  it('cuts a very long name in the delete question, so that it fits a narrow sheet', async () => {
+    const long = 'post_workout_protein_shake_with_banana_and_oats_'.repeat(4)
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(makeRecipe({ name: long }))
+    renderEditor('/nutrition/recipes/3')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete recipe' }))
+    const question = within(screen.getByRole('dialog', { name: 'Delete recipe?' })).getByText(/^Delete post/)
+    expect(question.textContent).not.toContain(long)
+    expect(question.textContent).toMatch(/^Delete post_workout_protein_sha\u200bke_.*…\? Diary entries/)
   })
 
   it('shows why a delete failed and stays on the recipe', async () => {

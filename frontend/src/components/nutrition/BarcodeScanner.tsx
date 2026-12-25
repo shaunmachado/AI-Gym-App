@@ -1,5 +1,5 @@
 import { CameraOff, ImageUp } from 'lucide-react'
-import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Button, SecondaryButton } from '../ui'
 import {
   type CameraProblem,
@@ -35,7 +35,11 @@ const SCAN_INTERVAL_MS = 250
 // One frame that cannot be read is normal; this many in a row means the detector itself is broken.
 const MAX_DETECT_FAILURES = 5
 
-const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
+const carriesFiles = (event: { dataTransfer: DataTransfer | null }) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+/** A place that takes pasted text itself: a field or other editable text. */
+const takesText = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
 
 /** Barcode scanner: the live camera, a picture of the barcode (chosen, pasted or dropped, and read
  * on the device) and a typed-in fallback. Calls onDetected once per scan.
@@ -142,14 +146,32 @@ export function BarcodeScanner({
   useEffect(() => {
     // A pasted picture is read wherever the focus is; pasted text is left to the field it was pasted into.
     const onPaste = (event: ClipboardEvent) => {
-      const files = event.clipboardData?.files
-      if (!files?.length) return
+      const data = event.clipboardData
+      if (!data?.files?.length) return
+      // Digits copied from a spreadsheet or a web page come with a picture of them: in a field the text is what was meant.
+      if (takesText(event.target) && Array.from(data.types ?? []).includes('text/plain')) return
       event.preventDefault()
-      void scanPictureRef.current(files)
+      void scanPictureRef.current(data.files)
+    }
+    // A picture dropped beside the scanner would be opened by the browser in place of the app, and what was
+    // being logged lost. While the scanner is shown a dropped file is taken anywhere on the page.
+    const onDragOver = (event: DragEvent) => {
+      if (carriesFiles(event)) event.preventDefault()
+    }
+    const onDrop = (event: DragEvent) => {
+      // Dropped on the scanner itself, its own handler below has taken it already.
+      if (!carriesFiles(event) || event.defaultPrevented) return
+      event.preventDefault()
+      setDragging(false)
+      void scanPictureRef.current(event.dataTransfer?.files ?? null)
     }
     document.addEventListener('paste', onPaste)
+    document.addEventListener('dragover', onDragOver)
+    document.addEventListener('drop', onDrop)
     return () => {
       document.removeEventListener('paste', onPaste)
+      document.removeEventListener('dragover', onDragOver)
+      document.removeEventListener('drop', onDrop)
       pictureRead.current?.abort()
     }
   }, [])

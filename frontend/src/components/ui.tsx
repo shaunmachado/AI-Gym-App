@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
+import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, useEffect, useRef, useState } from 'react'
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <section className={`rounded-2xl border border-line bg-surface-1 p-5 ${className}`}>{children}</section>
@@ -37,20 +37,108 @@ export function ErrorText({ children }: { children: ReactNode }) {
   )
 }
 
-/** A full-height bottom sheet / dialog for pickers and forms. */
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+// The sheets that are open. Only the one on top answers the keyboard: the last one in the page, which is drawn over the others.
+const openSheets = new Set<HTMLElement>()
+
+/** What has the keyboard focus, when that is something on the page and not the page as a whole. */
+function focused(): HTMLElement | null {
+  const active = document.activeElement
+  return active instanceof HTMLElement && active !== document.body ? active : null
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+
+/** A full-height bottom sheet / dialog for pickers and forms.
+ * It takes the keyboard focus while it is open: the focus moves into it, Tab stays inside it,
+ * Escape closes it, and the focus goes back to what opened it. */
+export function Sheet({
+  title,
+  onClose,
+  closeOnEscape = true,
+  children,
+}: {
+  title: string
+  onClose: () => void
+  /** Pass false while closing would hide what a running action is about to say. */
+  closeOnEscape?: boolean
+  children: ReactNode
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const escape = useRef({ onClose, closeOnEscape })
+  useEffect(() => {
+    escape.current = { onClose, closeOnEscape }
+  })
+  // What had the focus when the sheet was asked for. Read while rendering: a field of the sheet that
+  // asks for the focus (autoFocus) has it before the effect below runs.
+  const [asked] = useState(focused)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    // Usually both are the button that opened the sheet. When this sheet took the place of another, what
+    // has the focus now is what opened that one (it got the focus back a moment ago), and what was
+    // pressed is gone with the other sheet.
+    const now = focused()
+    const opener = now && !dialog.contains(now) ? now : asked
+    openSheets.add(dialog)
+    const onTop = () =>
+      ![...openSheets].some((other) => other !== dialog && dialog.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)
+    const holdFocus = () => {
+      if (onTop() && !dialog.contains(document.activeElement)) dialog.focus()
+    }
+    holdFocus()
+    // What had the focus can be taken off the sheet (a step of it was replaced): the focus would drop to the page behind.
+    const observer = new MutationObserver(holdFocus)
+    observer.observe(dialog, { childList: true, subtree: true })
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A key that something on the sheet has dealt with itself is not the sheet's.
+      if (!onTop() || event.isComposing || event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        if (escape.current.closeOnEscape) escape.current.onClose()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      const outside = !dialog.contains(active) || active === dialog
+      if (event.shiftKey ? !(outside || active === first) : !(outside || active === last)) return
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next?.focus()
+      if (!next || document.activeElement !== next) dialog.focus()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('focusin', holdFocus)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('focusin', holdFocus)
+      openSheets.delete(dialog)
+      // The sheet is off the page (it still is on it when React only runs the effects again, in development):
+      // back to what opened it, unless that is gone too or the focus has already moved on to something else.
+      if (!dialog.isConnected && opener?.isConnected && !focused()) opener.focus()
+    }
+  }, [asked])
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex max-h-[90dvh] w-full max-w-xl flex-col rounded-t-2xl border border-line bg-surface-1 sm:rounded-2xl"
+        tabIndex={-1}
+        className="flex max-h-[90dvh] w-full max-w-xl flex-col rounded-t-2xl border border-line bg-surface-1 focus:outline-none sm:rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <h2 className="font-semibold">{title}</h2>
-          <button onClick={onClose} className="rounded-lg px-2 py-1 text-sm text-muted hover:bg-surface-2">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+          {/* A long name without spaces cannot wrap: cut off, it leaves Close on the screen. */}
+          <h2 className="min-w-0 truncate font-semibold">{title}</h2>
+          <button onClick={onClose} className="shrink-0 rounded-lg px-2 py-1 text-sm text-muted hover:bg-surface-2">
             Close
           </button>
         </div>

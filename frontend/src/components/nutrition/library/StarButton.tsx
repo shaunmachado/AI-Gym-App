@@ -3,19 +3,25 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../../services/api'
 import { nutritionApi } from '../../../services/nutrition'
 import type { Food } from '../../../types/nutrition'
+import { nameWithBrand } from './foodLabel'
 
 const ERROR_SHOWN_MS = 6000
 
 /** Star or unstar a food (saved foods).
  * The star changes at once. If the API refuses, it changes back and says why. `onChange` gets the
- * new state once the API has confirmed it. Taps while a call is running are ignored. */
+ * new state once the API has confirmed it. Taps while a call is running are ignored.
+ * `onToggle` is for a parent that keeps the food and hands it on (a row that can be picked, a step
+ * that can be left and come back to): it gets the new state at the tap, and the old one again if the
+ * API refuses, also when this button has left the screen by then. */
 export function StarButton({
   food,
   onChange,
+  onToggle,
   className = '',
 }: {
   food: Food
   onChange?: (saved: boolean) => void
+  onToggle?: (saved: boolean) => void
   className?: string
 }) {
   // What was chosen here, on top of the `food.is_saved` it was chosen from. Once the food itself
@@ -41,6 +47,7 @@ export function StarButton({
     const next = !saved
     const choose = (value: boolean) => setChoice({ id: food.id, from: food.is_saved, saved: value })
     choose(next)
+    onToggle?.(next)
     setBusy(true)
     setError('')
     try {
@@ -48,6 +55,7 @@ export function StarButton({
       else await nutritionApi.unsaveFood(food.id)
     } catch (err) {
       choose(!next)
+      onToggle?.(!next)
       const fallback = next ? 'Could not save this food.' : 'Could not remove this food from your saved foods.'
       setError(err instanceof ApiError ? err.message : fallback)
       return
@@ -65,7 +73,7 @@ export function StarButton({
         onClick={toggle}
         aria-pressed={saved}
         aria-busy={busy}
-        aria-label={saved ? `Remove ${food.name} from saved` : `Save ${food.name}`}
+        aria-label={saved ? `Remove ${nameWithBrand(food)} from saved` : `Save ${nameWithBrand(food)}`}
         className={`grid h-11 w-11 place-items-center rounded-lg hover:bg-surface-2 ${saved ? 'text-amber-400' : 'text-muted'} ${
           busy ? 'animate-pulse' : ''
         }`}

@@ -15,6 +15,7 @@ import {
   draftFromFood,
   draftNutrients,
   draftProblem,
+  portionListId,
   portionText,
   problemText,
 } from './portions'
@@ -66,7 +67,12 @@ export function PortionListEditor({
 }) {
   const [step, setStep] = useState<Step | null>(null)
   const words = WORDS[kind]
+  const listId = portionListId(kind)
   const close = () => setStep(null)
+
+  // Two rows can have the same food: their buttons then say which row they are.
+  const rowName = (draft: PortionDraft, index: number) =>
+    drafts.some((other) => other !== draft && other.name === draft.name) ? `${draft.name}, row ${index + 1}` : draft.name
 
   const whatToDo = (problem: PortionProblem) =>
     problem === 'archived' ? words.archived : problem === 'unit' ? 'Change the portion.' : 'Remove it to save.'
@@ -92,14 +98,21 @@ export function PortionListEditor({
   }
 
   return (
-    <section aria-label={words.title} className="space-y-3">
+    // It can take the focus, though not by Tab: a save that the list stops moves the focus here.
+    <section
+      id={listId}
+      tabIndex={-1}
+      aria-label={words.title}
+      aria-describedby={error ? `${listId}-error` : undefined}
+      className="space-y-3 focus:outline-none"
+    >
       <h2 className="font-semibold">{words.title}</h2>
       {drafts.length === 0 ? (
         <p className="text-sm text-muted">{words.empty}</p>
       ) : (
         <ul className="divide-y divide-line">
-          {drafts.map((draft) => {
-            const problem = draftProblem(draft)
+          {drafts.map((draft, index) => {
+            const problem = draftProblem(draft, kind)
             const nutrients = draftCounts(draft, kind) ? draftNutrients(draft) : null
             // The portion can be changed while the food still has values to work it out from.
             const food = draft.food && draft.food.per_100.energy_kcal != null ? draft.food : null
@@ -138,7 +151,7 @@ export function PortionListEditor({
                   <button
                     type="button"
                     onClick={() => change(draft, food)}
-                    aria-label={`Change the portion of ${draft.name}`}
+                    aria-label={`Change the portion of ${rowName(draft, index)}`}
                     className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2"
                   >
                     <Pencil size={18} aria-hidden />
@@ -147,7 +160,7 @@ export function PortionListEditor({
                 <button
                   type="button"
                   onClick={() => onChange(drafts.filter((other) => other.key !== draft.key))}
-                  aria-label={`Remove ${draft.name}`}
+                  aria-label={`Remove ${rowName(draft, index)}`}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-red-300"
                 >
                   <Trash2 size={18} aria-hidden />
@@ -158,7 +171,7 @@ export function PortionListEditor({
         </ul>
       )}
       {error && (
-        <p role="alert" className="text-sm text-red-300">
+        <p id={`${listId}-error`} role="alert" className="text-sm text-red-300">
           {error}
         </p>
       )}

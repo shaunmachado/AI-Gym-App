@@ -22,7 +22,7 @@ def _check_custom(value: dict[str, float] | None) -> dict[str, float] | None:
         name = key.strip()
         if not 1 <= len(name) <= 50:
             raise ValueError("custom measurement names must be 1-50 characters")
-        if number < 0 or number > 10000:
+        if not 0 <= number <= 10000:  # written this way round so that NaN, which compares false, is refused too
             raise ValueError("custom measurement values must be between 0 and 10000")
         cleaned[name] = number
     return cleaned

@@ -59,11 +59,18 @@ describe('Portion list editor', () => {
     expect(rows()).toHaveLength(3)
     expect(within(rows()[2]).getByText('1 serving (45 g) · 203 kcal · Crunchy Co')).toBeInTheDocument()
 
-    // Two rows are named Granola: the first one goes, the one just added stays.
-    await userEvent.click(within(rows()[0]).getByRole('button', { name: 'Remove Granola' }))
+    // Two rows are named Granola, so their buttons say which row they are; the milk has its name to itself.
+    expect(within(rows()[0]).getByRole('button', { name: 'Change the portion of Granola, row 1' })).toBeInTheDocument()
+    expect(within(rows()[1]).getByRole('button', { name: 'Remove Milk' })).toBeInTheDocument()
+    expect(within(rows()[2]).getByRole('button', { name: 'Change the portion of Granola, row 3' })).toBeInTheDocument()
+    expect(within(rows()[2]).getByRole('button', { name: 'Remove Granola, row 3' })).toBeInTheDocument()
+    // The first one goes, the one just added stays.
+    await userEvent.click(within(rows()[0]).getByRole('button', { name: 'Remove Granola, row 1' }))
     expect(rows()).toHaveLength(2)
     expect(within(rows()[0]).getByText('Milk')).toBeInTheDocument()
     expect(within(rows()[1]).getByText('1 serving (45 g) · 203 kcal · Crunchy Co')).toBeInTheDocument()
+    // Only one Granola is left: it goes by its name alone again.
+    expect(within(rows()[1]).getByRole('button', { name: 'Remove Granola' })).toBeInTheDocument()
     expect(changes).toHaveBeenCalledTimes(2)
   })
 

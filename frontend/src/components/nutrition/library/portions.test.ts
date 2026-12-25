@@ -140,11 +140,13 @@ describe('what is wrong with a row', () => {
     const noServing = draftFromFood(makeFood({ serving_size: null }), 2, 'serving')
     const otherBasis = draftFromFood(makeFood({ basis: 'ml' }), 100, 'g')
 
-    expect(draftProblem(fine)).toBeNull()
-    expect(draftProblem(deleted)).toBe('archived')
-    expect(draftProblem(gone)).toBe('gone')
-    expect(draftProblem(noCalories)).toBe('no-calories')
-    expect(draftProblem(noServing)).toBe('unit')
+    for (const kind of ['recipe', 'meal'] as const) {
+      expect(draftProblem(fine, kind)).toBeNull()
+      expect(draftProblem(deleted, kind)).toBe('archived')
+      expect(draftProblem(gone, kind)).toBe('gone')
+      expect(draftProblem(noCalories, kind)).toBe('no-calories')
+      expect(draftProblem(noServing, kind)).toBe('unit')
+    }
     expect(problemText('unit', noServing)).toBe('This food no longer has a serving size.')
     expect(problemText('unit', otherBasis)).toBe('This food is now measured in ml, not g.')
     expect(problemText('archived', deleted)).toBe('This food was deleted.')
@@ -152,10 +154,38 @@ describe('what is wrong with a row', () => {
     expect(problemText('archived', deletedRecipe)).toBe('This recipe was deleted.')
 
     // A deleted food may stay on its list; everything else has to be fixed before saving.
-    expect([fine, deleted, gone, noCalories, noServing].map(blocksSave)).toEqual([false, false, true, true, true])
+    for (const kind of ['recipe', 'meal'] as const) {
+      expect([fine, deleted, gone, noCalories, noServing].map((draft) => blocksSave(draft, kind))).toEqual([false, false, true, true, true])
+    }
     expect(draftCounts(deleted, 'recipe')).toBe(true)
     expect(draftCounts(deleted, 'meal')).toBe(false)
     expect(draftNutrients(noServing)).toBeNull()
+  })
+
+  it('in a saved meal a deleted food is only deleted, whatever else is wrong with its portion', () => {
+    // Deleted after its serving size was taken away: the API keeps it in the meal with any portion and skips it when logging.
+    const lostServing = makePortionItem({ available: false, food: makeFood({ serving_size: null, serving_label: null }), quantity: 1, unit: 'serving' })
+    const deleted = draftFromItem(lostServing, true)
+    expect(draftProblem(deleted, 'meal')).toBe('archived')
+    expect(blocksSave(deleted, 'meal')).toBe(false)
+    expect(draftCounts(deleted, 'meal')).toBe(false)
+
+    // A portion that fits does not bring the food back: it is still skipped, so it still does not count.
+    const changed = { ...deleted, quantity: 50, unit: 'g' as const }
+    expect(draftProblem(changed, 'meal')).toBe('archived')
+    expect(draftCounts(changed, 'meal')).toBe(false)
+    expect(draftTotals([changed, draftFromFood(milk, 200, 'ml')], 'meal').energy_kcal).toBe(92)
+
+    // Deleted with no calories: the same.
+    const noCalories = draftFromItem(makePortionItem({ available: false, food: makeFood({ per_100: makeNutrients() }) }), true)
+    expect(draftProblem(noCalories, 'meal')).toBe('archived')
+    expect(blocksSave(noCalories, 'meal')).toBe(false)
+
+    // A recipe works a deleted ingredient out again when it is saved, so there the portion has to fit.
+    expect(draftProblem(deleted, 'recipe')).toBe('unit')
+    expect(blocksSave(deleted, 'recipe')).toBe(true)
+    // The same food while it still exists is something to fix.
+    expect(draftProblem(draftFromItem(lostServing, false), 'meal')).toBe('unit')
   })
 
   it('reads why a saved-meal item is unavailable from its food', () => {

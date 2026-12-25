@@ -24,6 +24,52 @@ describe('FoodForm', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('says next to the button that nothing was saved, and moves the focus to the first field that failed', async () => {
+    const create = vi.spyOn(nutritionApi, 'createFood')
+    render(<FoodForm initial={initialFoodValues()} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'Save food' }))
+    await userEvent.type(screen.getByLabelText('Name'), 'Protein bar')
+    await userEvent.type(screen.getByLabelText('Barcode (optional)'), '12ab')
+    await save()
+
+    // On a phone the fields that failed are above the button, off the screen: the summary is announced and names them.
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved. Check: barcode, calories.')
+    expect(screen.getByLabelText('Barcode (optional)')).toHaveFocus()
+    expect(screen.getByLabelText('Barcode (optional)')).toHaveAccessibleDescription('A barcode is 6 to 14 digits.')
+    expect(create).not.toHaveBeenCalled()
+
+    await userEvent.clear(screen.getByLabelText('Barcode (optional)'))
+    await save()
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved. Check: calories.')
+    expect(screen.getByLabelText('Calories (kcal)')).toHaveFocus()
+
+    // The same field fails again: the focus goes back to it from wherever it was.
+    screen.getByLabelText('Name').focus()
+    await save()
+    expect(screen.getByLabelText('Calories (kcal)')).toHaveFocus()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('ties the message about protein, carbs and fat to those three fields', async () => {
+    const create = vi.spyOn(nutritionApi, 'createFood')
+    render(<FoodForm initial={initialFoodValues()} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    await userEvent.type(screen.getByLabelText('Name'), 'Odd')
+    await userEvent.type(screen.getByLabelText('Calories (kcal)'), '500')
+    await userEvent.type(screen.getByLabelText('Protein (g), optional'), '50')
+    await userEvent.type(screen.getByLabelText('Carbs (g), optional'), '40')
+    await userEvent.type(screen.getByLabelText('Fat (g), optional'), '20')
+    await userEvent.click(screen.getByRole('button', { name: 'Save food' }))
+
+    for (const label of ['Protein (g), optional', 'Carbs (g), optional', 'Fat (g), optional']) {
+      expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByLabelText(label)).toHaveAccessibleDescription('Protein, carbs and fat add up to more than 100 g per 100 g.')
+    }
+    expect(screen.getByLabelText('Calories (kcal)')).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.getByLabelText('Protein (g), optional')).toHaveFocus()
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved. Check: protein, carbs and fat together.')
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('posts the food with numbers and nulls for blanks', async () => {
     const saved = { id: 9 } as Food
     const create = vi.spyOn(nutritionApi, 'createFood').mockResolvedValue(saved)

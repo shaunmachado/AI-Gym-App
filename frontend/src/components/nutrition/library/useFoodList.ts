@@ -15,7 +15,8 @@ interface Loaded {
 /** The foods of a scope that match a query, as `nutritionApi.searchFoods` lists them.
  * Typing is debounced, and an answer that arrives after the query or the scope changed is dropped.
  * `reload()` asks again and leaves the list it is replacing on screen until the new one arrives.
- * `patch()` changes one food in the loaded list, e.g. after it was starred. */
+ * `patch()` changes one food in the loaded list, e.g. after it was starred, and `remove()` takes one
+ * out: with them the list shows a change at once, before the list that `reload()` asks for is back. */
 export function useFoodList(scope: FoodScope, query: string, limit: number) {
   const trimmed = query.trim()
   const key = `${scope}:${trimmed}`
@@ -56,5 +57,7 @@ export function useFoodList(scope: FoodScope, query: string, limit: number) {
       setLoaded((list) =>
         list?.foods ? { ...list, foods: list.foods.map((food) => (food.id === id ? { ...food, ...changes } : food)) } : list,
       ),
+    remove: (id: number) =>
+      setLoaded((list) => (list?.foods ? { ...list, foods: list.foods.filter((food) => food.id !== id) } : list)),
   }
 }

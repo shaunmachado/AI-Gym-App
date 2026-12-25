@@ -120,8 +120,14 @@ An archived recipe is one whose food is archived.
   value would be outside what a hand-entered food allows (900 kcal, 100 g of protein, carbs,
   fat, fiber, sugar or saturated fat, 100000 mg of sodium): the cooked weight is too low for
   these ingredients. A refused `PUT` leaves the recipe as it was.
-- `per_serving = totals / servings` (2 decimals). Logging one serving uses the food's per-100
-  values and serving size, so it can differ from `per_serving` by a rounding cent.
+- `per_serving = totals / servings` (2 decimals). Logging a serving does not use it: the entry is
+  worked out like any other (see Portion maths), from the food's per-100 values and serving
+  size, and both of those are rounded. So one logged serving can differ from `per_serving`, and
+  logged servings need not add up to `totals`. For a nutrient the difference is at most about
+  `0.01 + 0.00005 * (serving_size + the nutrient's per-100 value)`, so it grows with the weight
+  of a serving. In kcal that is up to 0.02 for a 200 g serving of a dish with 150 kcal per 100 g,
+  up to 0.06 for a 1000 g serving of a dish with 50 kcal per 100 g, and up to 0.51 for a 10000 g
+  serving, the largest there is, of a dish with 5 kcal per 100 g.
 - `PortionRead` on an ingredient: the snapshot values, plus `food` (the food as it is now,
   archived or not) and `available` (the food still exists and is not archived).
 

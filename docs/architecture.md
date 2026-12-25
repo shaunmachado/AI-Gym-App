@@ -54,7 +54,7 @@ sequenceDiagram
 
 ## Database
 
-24 tables from the spec, plus `refresh_tokens` (auth) and `exercise_alternatives` (links between substitutable exercises). Every table has timezone-aware `created_at` (and `updated_at` where rows change).
+24 tables from the spec, plus `refresh_tokens` (auth), `exercise_alternatives` (links between substitutable exercises) and eight nutrition tables (see [Nutrition](#nutrition-calorie-tracking)). Every table has timezone-aware `created_at` (and `updated_at` where rows change).
 
 ### Core workout relationships
 
@@ -98,6 +98,25 @@ erDiagram
     KNOWLEDGE_DOCUMENTS ||--o{ KNOWLEDGE_CHUNKS : "split into"
 ```
 
+### Nutrition tables
+
+```mermaid
+erDiagram
+    USERS o|--o{ FOODS : "owns (custom, recipe)"
+    USERS ||--o{ FOOD_LOG_ENTRIES : logs
+    FOODS o|--o{ FOOD_LOG_ENTRIES : "snapshot of"
+    USERS ||--o| NUTRITION_TARGETS : sets
+    USERS ||--o{ SAVED_FOODS : stars
+    FOODS ||--o{ SAVED_FOODS : "starred as"
+    USERS ||--o{ RECIPES : writes
+    RECIPES ||--|| FOODS : "is logged as"
+    RECIPES ||--o{ RECIPE_INGREDIENTS : "made of (snapshots)"
+    FOODS o|--o{ RECIPE_INGREDIENTS : "taken from"
+    USERS ||--o{ SAVED_MEALS : keeps
+    SAVED_MEALS ||--o{ SAVED_MEAL_ITEMS : lists
+    FOODS ||--o{ SAVED_MEAL_ITEMS : "refers to"
+```
+
 ### Design decisions
 
 | Decision | Why |
@@ -123,6 +142,20 @@ erDiagram
 - **Answers.** `app/services/knowledge_service.py` sends the top 5 passages, numbered, to Claude (`app/ai/providers.py`, model `ANTHROPIC_MODEL`, low effort, server-side refusal fallback). The prompt (`app/ai/prompts.py`) requires `[n]` citations, says when the notes don't cover a question, labels research versus practice, and forbids invented user data and diagnoses. The response marks which passages were cited. Without an API key, or if the call fails, the passages are returned with a notice instead.
 - **Not yet.** The coach does not see the user's own training data here; that arrives with Phase 6 tool calling, which will reuse this retrieval.
 
+### Nutrition (calorie tracking)
+
+The contract, with the exact portion and recipe maths, is [nutrition-api.md](nutrition-api.md). The shape of it:
+
+- **Foods.** One `foods` table holds three kinds, told apart by `source`: products from Open Food Facts (shared by all users, no owner, found by barcode), foods a user entered by hand (`custom`) and recipes (`recipe`). Nutrients are stored per 100 g, or per 100 ml for drinks (`basis`), with an optional serving size. A CHECK constraint keeps shared products ownerless and everything else owned.
+- **Barcode lookup.** `app/services/open_food_facts.py` reads one product from the Open Food Facts v3 API, converts its fields (kJ to kcal, salt to sodium, serving units) and rejects values no label can have. The product is cached in `foods` for 30 days, because the API allows about 15 product reads a minute. A user's own food with the same barcode wins over the shared product. When Open Food Facts is down, the lookup answers 503 and the app offers manual entry.
+- **The diary.** A `food_log_entries` row copies the food's name, basis, serving size and per-100 values at the moment of logging, and stores the totals for the portion. Editing or deleting a food never changes what was eaten in the past, and editing an entry's portion recalculates from the entry's own copy. All amounts are `Decimal`, rounded half up to 2 places at defined points, so totals do not drift.
+- **Dates.** The server never uses its own clock for "today": the app sends the calendar date on the user's device (`eaten_on`).
+- **Saved foods.** A star is a row in `saved_foods` (user, food).
+- **Recipes.** A recipe owns a list of ingredient snapshots and one `foods` row with `source = 'recipe'`: per-100 values are the ingredient totals divided by the total weight (the cooked weight when given), and the serving size is the total weight divided by the servings. Because a recipe is a food, it is searched, starred and logged through the same code as any other food, and can be an ingredient of another recipe (but not of itself). Deleting a recipe archives its food, so the diary keeps its history.
+- **Saved meals.** A saved meal is a list of references to foods with portions, not snapshots: it always uses the foods' current values. Logging it creates one normal diary entry per item in one transaction; items whose food is gone or no longer fits are skipped and reported.
+- **Scanning.** `frontend/src/components/nutrition/BarcodeScanner.tsx` uses the browser's `BarcodeDetector` where it exists (Chrome on Android) and otherwise a WebAssembly build of ZXing bundled with the app (`detector.ts`), for EAN-13, EAN-8, UPC-A and UPC-E. It reads from the camera, or from a picture that was chosen, pasted or dropped (`pictureScan.ts`, which retries at other sizes and turned 45 degrees). Decoding happens on the device; only the digits go to the server. The camera needs HTTPS or `localhost`, which is what `npm run dev:phone` is for; pictures work anywhere.
+- **AI Coach.** `app/ai/user_context.py` builds a short, computed summary of the user's food log (today, the last 7 days, targets, most-logged foods) that goes with each coach question inside a `<user_data>` block. The numbers are added up in code, food names are cleaned so they cannot break out of the block, and the prompt tells the model to treat the block as data.
+
 ### Muscle group volume (analytics, Phase 5)
 
 `exercise_muscles.role` marks each muscle of an exercise as `primary` (direct) or `secondary` (indirect). `app/analytics/muscles.py` counts volume per muscle group like this:
@@ -147,11 +180,13 @@ AI-Gym-App/
 │   │   ├── config.py            Settings from environment / .env
 │   │   ├── database.py          Engine, session, get_db dependency
 │   │   ├── auth/                Hashing, JWT, CurrentUser dependency
-│   │   ├── models/              SQLAlchemy models (user, exercise, program, workout, body, ai)
+│   │   ├── models/              SQLAlchemy models (user, exercise, program, workout, body, ai, nutrition)
 │   │   ├── schemas/             Pydantic request/response models
-│   │   ├── routers/             health, auth, users
-│   │   ├── services/            auth_service, user_service
-│   │   ├── repositories/        user_repository
+│   │   ├── routers/             One module per area (auth, users, exercises, programs, workouts, analytics, ai, nutrition, ...)
+│   │   ├── services/            Business rules per area, plus open_food_facts (barcode lookups)
+│   │   ├── repositories/        Queries per area
+│   │   ├── ai/                  Embeddings, ingestion, retrieval, prompts, the user's food-log summary
+│   │   ├── analytics/           Volume, records, muscle groups, body weight
 │   │   ├── seed/                Exercise library seed data (python -m app.seed)
 │   │   └── utils/               Domain errors
 │   ├── migrations/              Alembic environment and versions
@@ -164,22 +199,22 @@ AI-Gym-App/
 ├── frontend/
 │   ├── public/                  PWA manifest and icon
 │   └── src/
-│       ├── components/          Shared UI (Card, Button, TextField, ProtectedRoute)
+│       ├── components/          Shared UI (Card, Button, TextField, ProtectedRoute); nutrition/ holds the scanner, portion picker and food library parts
 │       ├── layouts/             AppLayout with the bottom tab bar
-│       ├── pages/               Login, Register, Home, Workout, Programs, Progress, AI Coach
+│       ├── pages/               Login, Register, Home, Workout, Programs, Progress, Food (nutrition/), AI Coach
 │       ├── services/            API client (token handling, refresh)
 │       ├── stores/              Auth context
 │       ├── types/               API types
 │       └── test/                Vitest setup
 ├── docker/                      Database init script
-├── docs/                        Architecture and development checklist
+├── docs/                        Architecture, API contracts, development checklist, sample barcode pictures
 ├── knowledge_base/              Curated, cited RAG sources (one Markdown file per document)
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
 ```
 
-Folders from the spec that have no code yet (`analytics/`, `ai/`, `frontend/src/hooks`, `frontend/src/utils`) are created in the phase that needs them.
+Folders from the spec that have no code yet (`frontend/src/hooks`) are created in the phase that needs them.
 
 ## Dependencies
 
@@ -194,7 +229,9 @@ Folders from the spec that have no code yet (`analytics/`, `ai/`, `frontend/src/
 | pydantic[email], pydantic-settings | Validation, email validation and settings from environment variables. |
 | pyjwt | Signing and verifying access tokens. |
 | pwdlib[argon2] | Argon2id password hashing. |
-| pytest, httpx2, ruff (dev) | Tests, the FastAPI test client transport, and linting/formatting. |
+| anthropic, fastembed, pgvector, pyyaml | Claude API, local embeddings, the vector column type and knowledge-base front matter. |
+| httpx2 | HTTP client for Open Food Facts barcode lookups, and the FastAPI test client transport. |
+| pytest, ruff (dev) | Tests and linting/formatting. |
 
 **Frontend**
 
@@ -204,6 +241,9 @@ Folders from the spec that have no code yet (`analytics/`, `ai/`, `frontend/src/
 | react-router | Client-side routing. |
 | tailwindcss, @tailwindcss/vite | Styling with design tokens (dark charcoal and green accent). |
 | lucide-react | Consistent icon set. |
+| recharts | Charts on the Progress screens. |
+| barcode-detector, zxing-wasm | Barcode reading in browsers without a built-in `BarcodeDetector`; the WebAssembly file is bundled, not fetched from a CDN. |
+| @vitejs/plugin-basic-ssl (dev) | Self-signed HTTPS for `npm run dev:phone`, so a phone on the home network can use its camera. |
 | vitest, jsdom, @testing-library/* (dev) | Component and unit tests. |
 
-shadcn/ui, Recharts and a service worker for offline use are added when the screens that need them are built (Phases 3 to 5).
+shadcn/ui is not used; components are hand-rolled with Tailwind. There is no service worker yet; the workout tracker keeps its own local copy and offline queue.

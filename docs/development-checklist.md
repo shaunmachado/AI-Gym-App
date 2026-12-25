@@ -49,6 +49,20 @@ Tracks what is built and what is next, by roadmap phase (see Section 13 of the s
 - [x] Progress screen (Overview, Exercises, Muscles, Records, Body) with time filters; Home dashboard
 - [x] End-to-end acceptance test (spec Section 14, steps 1-9 and 14) in `backend/tests/test_acceptance.py`
 
+## Calorie tracking (done, not in the original roadmap)
+
+- [x] Barcode lookup through Open Food Facts, cached for 30 days, with the ODbL credit shown in the app
+- [x] Barcode scanner: live camera, or a picture that is chosen, pasted or dropped (works without a camera and without HTTPS), or typed digits
+- [x] Food diary by day and meal slot; portions in grams, millilitres or servings; calories, protein, carbs and fat per entry and per day (fiber, sugar, saturated fat and sodium are kept per food and shown when picking a portion)
+- [x] Daily calorie and macro targets
+- [x] Foods entered by hand: create, edit, delete (archived, so the diary keeps its history)
+- [x] Saved (starred) foods
+- [x] Recipes: ingredients, servings, optional cooked weight; logged as one food; recipes inside recipes
+- [x] Saved meals: built by hand or saved from a meal slot in the diary; logged in one go
+- [x] AI Coach reads a computed summary of the food log, targets and goals
+- [x] `npm run dev:phone`: HTTPS on the home network for trying the camera scanner on a phone
+- [ ] Not built: nutrition charts on the Progress screen, copying a whole day, water and micronutrient tracking, text search of the full Open Food Facts database (search covers foods already looked up or entered)
+
 ## Not built yet from Phases 2-5
 
 - [ ] History calendar view and side-by-side comparison of two workouts (spec 3.5)
@@ -69,4 +83,6 @@ Tracks what is built and what is next, by roadmap phase (see Section 13 of the s
 ## Known follow-ups
 
 - Rate limiting on login and register (Section 11) is not in place yet; planned with Phase 10 hardening, or earlier if the API is exposed publicly.
+- Barcode lookups are not rate limited per user either. Open Food Facts allows about 15 product reads a minute per IP address; the 30-day cache keeps a single household far below that, but a shared deployment would need a limiter.
+- The sample barcode pictures in `docs/sample-barcodes` were drawn with a one-off script that is not in the repository.
 - Profile endpoints take metric values (`height_cm`, `*_weight_kg`); the frontend converts from the user's display units when the profile screen is built.

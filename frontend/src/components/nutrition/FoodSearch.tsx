@@ -50,12 +50,16 @@ const SCOPE_OPTIONS = (['all', 'saved', 'custom', 'recipes'] as const).map((valu
 export function FoodSearch({
   onPick,
   onCreate,
+  onStar,
   excludeFoodId,
 }: {
   onPick: (food: Food) => void
   /** Offer "Create ..." when nothing matches. Left out (e.g. when picking an ingredient), the offer is hidden. */
   onCreate?: (name: string) => void
-  /** A food to leave out of the results, e.g. the recipe being edited (a recipe cannot contain itself). */
+  /** A food in the results was starred or unstarred, or the API refused and it is as before again. This
+   * can come after the food was picked: the caller then has the food with the star that was taken back. */
+  onStar?: (foodId: number, saved: boolean) => void
+  /** A food to leave out of the results: the recipe being edited (a recipe cannot contain itself). */
   excludeFoodId?: number
 }) {
   const [query, setQuery] = useState('')
@@ -63,6 +67,8 @@ export function FoodSearch({
   const trimmed = query.trim()
   const list = useFoodList(scope, query, scope === 'all' ? RECENT_LIMIT : SCOPE_LIMIT)
   const foods = list.foods?.filter((food) => food.id !== excludeFoodId)
+  // Nothing to show only because the one food that was found is left out: the scope is not empty, and the search did match.
+  const onlyExcluded = !!list.foods?.length && foods?.length === 0
   const texts = SCOPES[scope]
   const heading = trimmed ? texts.results : texts.list
   // A food made here is the user's own food, so it is not offered among saved foods or recipes.
@@ -104,7 +110,13 @@ export function FoodSearch({
       {list.error && <p role="alert" className="text-sm text-red-300">{list.error}</p>}
       {foods?.length === 0 && (
         <div className="space-y-3 rounded-xl border border-line p-4 text-sm text-muted">
-          <p>{trimmed ? texts.noMatch(trimmed) : texts.empty}</p>
+          <p>
+            {onlyExcluded
+              ? 'The only food here is the recipe you are editing. A recipe cannot be an ingredient of itself.'
+              : trimmed
+                ? texts.noMatch(trimmed)
+                : texts.empty}
+          </p>
           {canCreate && (
             <SecondaryButton type="button" onClick={() => onCreate(trimmed)} className="w-full">
               Create “{trimmed}”
@@ -131,7 +143,15 @@ export function FoodSearch({
                 </span>
               </button>
               {/* Next to the pick button, not inside it: starring a food must not pick it. */}
-              <StarButton food={food} onChange={(saved) => list.patch(food.id, { is_saved: saved })} className="mr-1" />
+              {/* The row is the starred food from the tap on, not from the API's answer: it can be picked in between. */}
+              <StarButton
+                food={food}
+                onToggle={(saved) => {
+                  list.patch(food.id, { is_saved: saved })
+                  onStar?.(food.id, saved)
+                }}
+                className="mr-1"
+              />
             </li>
           ))}
         </ul>

@@ -7,6 +7,9 @@ export const foodKind = (food: Food) => (food.recipe_id != null ? 'Recipe' : foo
 /** "Crunchy Co · My food": the brand and the kind, whichever the food has. */
 export const foodDetail = (food: Food) => [food.brand, foodKind(food)].filter(Boolean).join(' · ')
 
+/** "Greek yogurt, Alpha": the name a button says for a food. Two foods can have the same name; the brand tells them apart. */
+export const nameWithBrand = (food: Pick<Food, 'name' | 'brand'>) => (food.brand ? `${food.name}, ${food.brand}` : food.name)
+
 /** "450 kcal per 100 g" */
 export const per100Label = (food: Food) => `${fmtKcal(food.per_100.energy_kcal)} kcal per 100 ${food.basis}`
 

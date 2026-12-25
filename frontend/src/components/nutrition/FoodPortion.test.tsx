@@ -27,10 +27,10 @@ describe('FoodPortion', () => {
     const { onLogged } = renderPortion(makeFood())
 
     expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Save Granola' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save Granola, Crunchy Co' }))
 
     expect(save).toHaveBeenCalledWith(7)
-    expect(await screen.findByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
     expect(add).not.toHaveBeenCalled()
     expect(onLogged).not.toHaveBeenCalled()
   })
@@ -39,7 +39,7 @@ describe('FoodPortion', () => {
     const unsave = vi.spyOn(nutritionApi, 'unsaveFood').mockResolvedValue(undefined)
     renderPortion(makeFood({ is_saved: true }))
 
-    const star = screen.getByRole('button', { name: 'Remove Granola from saved' })
+    const star = screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })
     expect(star).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(star)
     expect(unsave).toHaveBeenCalledWith(7)

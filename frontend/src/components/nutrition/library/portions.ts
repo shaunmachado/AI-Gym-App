@@ -7,6 +7,9 @@ import { NUTRIENT_KEYS, emptyNutrients, fmt1, fmtKcal, formatPortion, portionAmo
 /** A recipe lists ingredients, a saved meal lists items. A few rules differ between the two. */
 export type PortionListKind = 'recipe' | 'meal'
 
+/** The id of the list on screen (the section PortionListEditor renders), for moving the focus to it. */
+export const portionListId = (kind: PortionListKind) => `portion-list-${kind}`
+
 /** The API takes up to 50 ingredients or items. */
 export const MAX_PORTIONS = 50
 
@@ -47,6 +50,40 @@ export const draftFromItem = (item: PortionItem, archived: boolean): PortionDraf
   archived,
 })
 
+/** A row without its key, as it is kept in an editor's unsaved draft (editorDraft.ts). */
+export type PortionRow = Omit<PortionDraft, 'key'>
+
+export const draftRows = (drafts: PortionDraft[]): PortionRow[] =>
+  drafts.map(({ food, name, brand, quantity, unit, archived }) => ({ food, name, brand, quantity, unit, archived }))
+
+/** Rows that were kept, as rows of the list again. Their keys are new: keys only last as long as the page. */
+export const draftsFromRows = (rows: PortionRow[]): PortionDraft[] => rows.map((row) => ({ ...row, key: ++lastKey }))
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/** Whether something read back from storage is a list of rows that the editor can show. */
+export function isPortionRows(value: unknown): value is PortionRow[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_PORTIONS &&
+    value.every(
+      (row: unknown) =>
+        isObject(row) &&
+        typeof row.name === 'string' &&
+        (row.brand === null || typeof row.brand === 'string') &&
+        typeof row.quantity === 'number' &&
+        (row.unit === 'g' || row.unit === 'ml' || row.unit === 'serving') &&
+        typeof row.archived === 'boolean' &&
+        (row.food === null ||
+          (isObject(row.food) &&
+            typeof row.food.id === 'number' &&
+            typeof row.food.name === 'string' &&
+            (row.food.basis === 'g' || row.food.basis === 'ml') &&
+            isObject(row.food.per_100))),
+    )
+  )
+}
+
 export type PortionProblem = 'gone' | 'no-calories' | 'unit' | 'archived'
 
 interface Portion {
@@ -66,6 +103,12 @@ export function portionProblem(portion: Portion, archived: boolean): PortionProb
 /** Why a saved-meal item cannot be logged. The API only says that it cannot, so the reason is read from its food. */
 export const itemProblem = (item: PortionItem): PortionProblem | null => (item.available ? null : portionProblem(item, true))
 
+/** The foods of a saved meal's items that cannot be logged for a reason their food shows (no calories,
+ * a unit that no longer fits). Such a food can have been deleted as well, which the item does not say. */
+export const foodsToCheck = (items: PortionItem[]): number[] => [
+  ...new Set(items.flatMap((item) => (!item.available && item.food && itemProblem(item) !== 'archived' ? [item.food.id] : []))),
+]
+
 export function problemText(problem: PortionProblem, portion: Portion): string {
   switch (problem) {
     case 'gone':
@@ -81,17 +124,23 @@ export function problemText(problem: PortionProblem, portion: Portion): string {
   }
 }
 
-export const draftProblem = (draft: PortionDraft) => portionProblem(draft, draft.archived)
+/** What is wrong with a row. A saved meal keeps a deleted food whatever its portion and skips it when
+ * the meal is logged, so there a deleted food is only that: nothing about its portion is left to fix.
+ * A recipe works a deleted ingredient out again when it is saved, so there the portion has to fit. */
+export function draftProblem(draft: PortionDraft, kind: PortionListKind): PortionProblem | null {
+  if (kind === 'meal' && draft.archived && draft.food) return 'archived'
+  return portionProblem(draft, draft.archived)
+}
 
 /** A deleted food may stay on the list it is already on; anything else that is wrong has to be fixed first. */
-export function blocksSave(draft: PortionDraft): boolean {
-  const problem = draftProblem(draft)
+export function blocksSave(draft: PortionDraft, kind: PortionListKind): boolean {
+  const problem = draftProblem(draft, kind)
   return problem != null && problem !== 'archived'
 }
 
 /** Whether the row is part of the totals: a recipe keeps a deleted food's values, a saved meal leaves the food out. */
 export function draftCounts(draft: PortionDraft, kind: PortionListKind): boolean {
-  const problem = draftProblem(draft)
+  const problem = draftProblem(draft, kind)
   return problem == null || (kind === 'recipe' && problem === 'archived')
 }
 

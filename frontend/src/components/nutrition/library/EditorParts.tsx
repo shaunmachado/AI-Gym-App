@@ -37,8 +37,24 @@ export function FieldError({ id, message }: { id: string; message?: string }) {
   ) : null
 }
 
+/** Says that the editor shows unsaved work from last time (editorDraft.ts), and offers to drop it. */
+export function DraftNotice({ text, discardLabel, onDiscard }: { text: string; discardLabel: string; onDiscard: () => void }) {
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-line bg-surface-2 py-1 pr-1 pl-4 text-sm text-neutral-200">
+      <p role="status" className="min-w-0 flex-1 py-2">
+        {text}
+      </p>
+      <button type="button" onClick={onDiscard} className="h-11 shrink-0 rounded-lg px-3 font-medium text-accent hover:bg-surface-1">
+        {discardLabel}
+      </button>
+    </div>
+  )
+}
+
 /** Shown in place of the editor when what it should edit does not exist (any more). */
 export function EditorNotFound({ message, tab, backText }: { message: string; tab: LibraryTab; backText: string }) {
+  const navigate = useNavigate()
+  const fromLibrary = useOpenedFromLibrary()
   return (
     <Card className="space-y-4">
       <p role="status" className="text-neutral-200">
@@ -47,6 +63,12 @@ export function EditorNotFound({ message, tab, backText }: { message: string; ta
       <Link
         to={libraryUrl(tab)}
         replace
+        onClick={(event) => {
+          // As the arrow of the editor: opened from the library, step back to it instead of adding a second copy.
+          if (!fromLibrary) return
+          event.preventDefault()
+          navigate(-1)
+        }}
         className="flex h-12 items-center justify-center rounded-xl border border-line text-sm font-medium text-neutral-200
           hover:border-neutral-500"
       >

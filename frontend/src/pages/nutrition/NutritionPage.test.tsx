@@ -212,6 +212,18 @@ describe('Day view', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Server exploded')
   })
 
+  it('cuts a very long food name in the delete question, so that it fits a narrow sheet', async () => {
+    const long = 'post_workout_protein_shake_with_banana_and_oats_'.repeat(4)
+    vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([entry({ food_name: long })]))
+    renderAt(`/nutrition?date=${DATE}`)
+
+    await userEvent.click(await screen.findByRole('button', { name: `Delete ${long}` }))
+    const question = within(screen.getByRole('dialog', { name: 'Delete entry?' })).getByText(/^Remove /)
+    // The name is cut off and gets places to wrap: a run without spaces would stick out of the sheet.
+    expect(question.textContent).not.toContain(long)
+    expect(question.textContent).toMatch(/^Remove post_workout_protein_sha\u200bke_.*… from this day\?$/)
+  })
+
   it('treats deleting an entry that is already gone as done, and reloads the day', async () => {
     const load = vi.spyOn(nutritionApi, 'day').mockResolvedValueOnce(day([entry()])).mockResolvedValueOnce(day([]))
     vi.spyOn(nutritionApi, 'deleteEntry').mockRejectedValue(new ApiError(404, 'Log entry not found'))
@@ -547,14 +559,78 @@ describe('Add food', () => {
     const save = vi.spyOn(nutritionApi, 'saveFood').mockResolvedValue(food({ is_saved: true }))
     renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Save Granola' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Granola, Crunchy Co' }))
     expect(save).toHaveBeenCalledWith(7)
     expect(screen.queryByRole('heading', { name: 'Granola' })).not.toBeInTheDocument() // still on the results
-    expect(await screen.findByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
 
     await userEvent.click(screen.getByText('Granola'))
     expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows a food as starred on the portion step when it was picked before the star was confirmed', async () => {
+    const saving = deferred<Food>()
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food()])
+    vi.spyOn(nutritionApi, 'saveFood').mockReturnValue(saving.promise)
+    renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Granola, Crunchy Co' }))
+    // The API has not answered yet when the row is picked.
+    await userEvent.click(screen.getByText('Granola'))
+    expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
+
+    await act(async () => saving.resolve(food({ is_saved: true })))
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('takes the star back on the portion step when the API refuses it after the food was picked', async () => {
+    const saving = deferred<Food>()
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food()])
+    vi.spyOn(nutritionApi, 'saveFood').mockReturnValue(saving.promise)
+    renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Granola, Crunchy Co' }))
+    await userEvent.click(screen.getByText('Granola'))
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toBeInTheDocument()
+
+    await act(async () => saving.reject(new ApiError(500, 'Server exploded')))
+    expect(screen.getByRole('button', { name: 'Save Granola, Crunchy Co' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('remembers a star given on the portion step across the fix form', async () => {
+    const incomplete = food({ complete: false, per_100: nutrients({ energy_kcal: 450, carbs_g: 60 }) })
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([incomplete])
+    const save = vi.spyOn(nutritionApi, 'saveFood').mockResolvedValue({ ...incomplete, is_saved: true })
+    renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
+
+    await userEvent.click(await screen.findByText('Granola'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save Granola, Crunchy Co' }))
+    expect(save).toHaveBeenCalledExactlyOnceWith(7)
+    expect(await screen.findByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
+
+    // To the form that saves a copy, and back without saving one.
+    await userEvent.click(screen.getByRole('button', { name: 'Fix and save as my food' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
+    // Still starred: one more tap must not ask the API to save it a second time.
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('remembers a star that is confirmed while the fix form is open', async () => {
+    const incomplete = food({ complete: false, per_100: nutrients({ energy_kcal: 450, carbs_g: 60 }) })
+    const saving = deferred<Food>()
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([incomplete])
+    vi.spyOn(nutritionApi, 'saveFood').mockReturnValue(saving.promise)
+    renderAt(`/nutrition/add?meal=breakfast&date=${DATE}`)
+
+    await userEvent.click(await screen.findByText('Granola'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save Granola, Crunchy Co' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fix and save as my food' }))
+    await act(async () => saving.resolve({ ...incomplete, is_saved: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
 
@@ -586,15 +662,19 @@ describe('Food library', () => {
 
   it('logs a saved food from the library to today, and Back then returns to the library, not the add screen', async () => {
     vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food({ is_saved: true })])
+    const load = vi.spyOn(nutritionApi, 'food').mockResolvedValue(food({ is_saved: true }))
     const add = vi.spyOn(nutritionApi, 'addEntry').mockResolvedValue(entry())
     vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([]))
     renderAfterHome('/nutrition/library')
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Log Granola' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Granola, Crunchy Co' }))
     // Straight on the portion step: the food is chosen and still shown as starred.
     expect(screen.getByRole('heading', { name: 'Add food' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Granola' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove Granola from saved' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('heading', { name: 'Granola' })).toBeInTheDocument()
+    expect(load).toHaveBeenCalledExactlyOnceWith(7)
+    // With the food chosen there is nothing to choose a way of adding for.
+    expect(screen.queryByRole('group', { name: 'How to add' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Granola, Crunchy Co from saved' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('portion-kcal')).toHaveTextContent('202.5')
 
     await userEvent.click(screen.getByRole('button', { name: /^Add to / }))
@@ -603,6 +683,59 @@ describe('Food library', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
     expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+  })
+
+  it('does not offer to add a food from the library before it has been loaded again', async () => {
+    const loading = deferred<Food>()
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food({ is_saved: true })])
+    vi.spyOn(nutritionApi, 'food').mockReturnValue(loading.promise)
+    renderAfterHome('/nutrition/library')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Granola, Crunchy Co' }))
+    expect(screen.getByRole('heading', { name: 'Add food' })).toBeInTheDocument()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    // What the library handed over can be old: nothing of it can be logged.
+    expect(screen.queryByRole('button', { name: /^Add to / })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('portion-kcal')).not.toBeInTheDocument()
+
+    // The food as it is now: 300 kcal per 100 g, so 135 kcal in a 45 g serving.
+    await act(async () => loading.resolve(food({ is_saved: true, per_100: nutrients({ energy_kcal: 300 }) })))
+    expect(screen.getByTestId('portion-kcal')).toHaveTextContent('135')
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+  })
+
+  it('says so when a food opened from the library no longer exists, and lets the user choose another', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food({ is_saved: true })])
+    vi.spyOn(nutritionApi, 'food').mockRejectedValue(new ApiError(404, 'Food not found'))
+    renderAfterHome('/nutrition/library')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Granola, Crunchy Co' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Granola no longer exists. It may have been deleted.')
+    expect(screen.queryByRole('button', { name: /^Add to / })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Choose a different food' }))
+    expect(screen.getByRole('searchbox', { name: 'Search foods' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'How to add' })).toBeInTheDocument()
+  })
+
+  it('shows why a food opened from the library could not be loaded, and loads it on Try again', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([food({ is_saved: true })])
+    const load = vi
+      .spyOn(nutritionApi, 'food')
+      .mockRejectedValueOnce(new ApiError(500, 'Database is down'))
+      .mockResolvedValueOnce(food({ is_saved: true }))
+    renderAfterHome('/nutrition/library')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Granola, Crunchy Co' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Database is down')
+    // Not a blank screen, and not the old values either.
+    expect(screen.getByRole('button', { name: 'Choose a different food' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Add to / })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('portion-kcal')).toHaveTextContent('202.5')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it('creates a food on the My foods tab without leaving the library', async () => {

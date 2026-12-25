@@ -41,10 +41,15 @@ function Where() {
 function renderEditor(path: string, state?: unknown) {
   function BackButton() {
     const navigate = useNavigate()
-    return <button onClick={() => navigate(-1)}>Phone back</button>
+    return (
+      <>
+        <button onClick={() => navigate(-1)}>Phone back</button>
+        <button onClick={() => navigate(1)}>Phone forward</button>
+      </>
+    )
   }
   const entries = state ? ['/home', '/nutrition/library?tab=meals', { pathname: path, state }] : ['/home', path]
-  render(
+  return render(
     <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
       <BackButton />
       <Routes>
@@ -127,6 +132,36 @@ describe('New meal', () => {
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
   })
 
+  it('says next to Save what stops the save, and moves the focus to the first thing that is wrong', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola])
+    const create = vi.spyOn(nutritionApi, 'createSavedMeal').mockResolvedValue(makeSavedMeal())
+    renderEditor('/nutrition/meals/new')
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'Save meal' }))
+    const summary = () => screen.getByText(/^Not saved\./)
+    const name = screen.getByLabelText('Name')
+
+    await save()
+    expect(summary()).toHaveAttribute('role', 'alert')
+    expect(summary()).toHaveTextContent('Not saved. Check: name, items.')
+    expect(name).toHaveFocus()
+    expect(name).toHaveAccessibleDescription('Enter a name.')
+
+    await userEvent.type(name, 'Snack')
+    await save()
+    expect(summary()).toHaveTextContent('Not saved. Check: items.')
+    const list = screen.getByRole('region', { name: 'Items' })
+    expect(list).toHaveFocus()
+    expect(list).toHaveAccessibleDescription('Add at least one food.')
+    expect(create).not.toHaveBeenCalled()
+
+    // Putting the list right takes its message and the summary away again.
+    const dialog = await pickFood('Granola')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add to meal' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await save()
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
   it('asks for a name and at least one food before saving', async () => {
     vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola])
     const create = vi.spyOn(nutritionApi, 'createSavedMeal').mockResolvedValue(makeSavedMeal())
@@ -135,7 +170,7 @@ describe('New meal', () => {
     await userEvent.type(screen.getByLabelText('Name'), '   ')
     await userEvent.click(screen.getByRole('button', { name: 'Save meal' }))
     expect(screen.getByText('Enter a name.')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('Add at least one food.')
+    expect(screen.getByText('Add at least one food.')).toHaveAttribute('role', 'alert')
     expect(create).not.toHaveBeenCalled()
 
     const dialog = await pickFood('Granola')
@@ -175,6 +210,74 @@ describe('New meal', () => {
 
     await act(async () => pending.resolve(makeSavedMeal()))
     expect(await screen.findByTestId('location')).toHaveTextContent('/nutrition/library?tab=meals')
+  })
+})
+
+describe('An unsaved meal', () => {
+  const back = () => userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
+  const forward = () => userEvent.click(screen.getByRole('button', { name: 'Phone forward' }))
+  const savedMeal = makeSavedMeal({ items: [makePortionItem(), milkItem] })
+
+  it('is still there when the user leaves a new meal and comes back, and is gone once it is saved', async () => {
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([granola, milk])
+    const create = vi.spyOn(nutritionApi, 'createSavedMeal').mockResolvedValue(makeSavedMeal())
+    renderEditor('/nutrition/meals/new', FROM_LIBRARY)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Name'), 'Usual breakfast')
+    const dialog = await pickFood('Granola')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add to meal' }))
+
+    await back()
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    await forward()
+
+    expect(screen.getByRole('status')).toHaveTextContent('This is the meal you had not saved yet.')
+    expect(screen.getByLabelText('Name')).toHaveValue('Usual breakfast')
+    expect(screen.getByText('1 serving (45 g) · 203 kcal · Crunchy Co')).toBeInTheDocument()
+    expect(total().getByText('202.5')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save meal' }))
+    expect(create).toHaveBeenCalledWith({ name: 'Usual breakfast', items: [{ food_id: 7, quantity: 1, unit: 'serving' }] })
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+    await forward()
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps changes to a saved meal across a reload, and gives the saved meal back when they are discarded', async () => {
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(savedMeal)
+    const first = renderEditor('/nutrition/meals/4')
+    const name = await screen.findByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Big breakfast')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Milk' }))
+    first.unmount()
+
+    renderEditor('/nutrition/meals/4')
+    expect(await screen.findByLabelText('Name')).toHaveValue('Big breakfast')
+    expect(screen.getByRole('status')).toHaveTextContent('Your changes to this meal were not saved yet. They are back.')
+    expect(within(screen.getByRole('region', { name: 'Items' })).getAllByRole('listitem')).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(screen.getByLabelText('Name')).toHaveValue('Usual breakfast')
+    expect(within(screen.getByRole('region', { name: 'Items' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('is gone once the meal is deleted', async () => {
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(savedMeal)
+    vi.spyOn(nutritionApi, 'deleteSavedMeal').mockResolvedValue(undefined)
+    renderEditor('/nutrition/meals/4', FROM_LIBRARY)
+
+    await userEvent.type(await screen.findByLabelText('Name'), ' deluxe')
+    expect(sessionStorage).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete meal' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Delete meal?' })).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(sessionStorage).toHaveLength(0)
   })
 })
 
@@ -257,16 +360,19 @@ describe('Edit meal', () => {
       food: makeFood({ id: 9, name: 'Mystery powder', brand: null, complete: false, per_100: makeNutrients({ protein_g: 80 }) }),
     })
     vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(makeSavedMeal({ items: [noServing, noCalories] }))
+    // Both foods still exist: the editor asks, because a deleted food would be nothing to fix.
+    const exists = vi.spyOn(nutritionApi, 'food').mockImplementation(async (id) => makeFood({ id }))
     const update = vi.spyOn(nutritionApi, 'updateSavedMeal').mockResolvedValue(savedMeal)
     renderEditor('/nutrition/meals/4')
 
     expect(await screen.findByText('This food no longer has a serving size. Change the portion.')).toBeInTheDocument()
+    expect(exists.mock.calls.map(([id]) => id).sort()).toEqual([7, 9])
     expect(screen.getByText('This food has no calories. Remove it to save.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change the portion of Mystery powder' })).not.toBeInTheDocument()
     expect(total().getByText('–')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Save meal' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Change or remove the marked items before saving.')
+    expect(screen.getByText('Change or remove the marked items before saving.')).toHaveAttribute('role', 'alert')
     expect(update).not.toHaveBeenCalled()
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove Mystery powder' }))
@@ -280,6 +386,67 @@ describe('Edit meal', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Save meal' }))
     expect(update).toHaveBeenCalledWith(4, { name: 'Usual breakfast', items: [{ food_id: 7, quantity: 50, unit: 'g' }] })
+  })
+
+  it('treats a deleted food whose portion no longer fits as deleted, not as something to fix', async () => {
+    // Its serving size was taken away, and then the food was deleted. The API only says that it cannot be logged.
+    const lostServing = unavailable({ food: makeFood({ serving_size: null, serving_label: null }), quantity: 1, unit: 'serving' })
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(makeSavedMeal({ items: [lostServing, milkItem] }))
+    // A deleted food is not found any more.
+    const exists = vi.spyOn(nutritionApi, 'food').mockRejectedValue(new ApiError(404, 'Food not found'))
+    const update = vi.spyOn(nutritionApi, 'updateSavedMeal').mockResolvedValue(savedMeal)
+    renderEditor('/nutrition/meals/4')
+
+    const list = within(await screen.findByRole('region', { name: 'Items' }))
+    const [first] = list.getAllByRole('listitem')
+    expect(within(first).getByText('This food was deleted. It is skipped when the meal is logged.')).toBeInTheDocument()
+    expect(screen.queryByText(/no longer has a serving size/)).not.toBeInTheDocument()
+    // Only the food that can be the reason is asked for, and once.
+    expect(exists).toHaveBeenCalledExactlyOnceWith(7)
+    expect(total().getByText('92')).toBeInTheDocument()
+
+    // Giving it a portion that fits does not make it count: it would still be skipped when the meal is logged.
+    await userEvent.click(within(first).getByRole('button', { name: 'Change the portion of Granola' }))
+    const dialog = screen.getByRole('dialog', { name: 'Portion of Granola' })
+    await userEvent.click(within(dialog).getByRole('button', { name: '50 g' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Update portion' }))
+    expect(within(first).getByText('This food was deleted. It is skipped when the meal is logged.')).toBeInTheDocument()
+    expect(within(first).queryByText(/kcal/)).not.toBeInTheDocument()
+    expect(total().getByText('92')).toBeInTheDocument()
+
+    // The API keeps a deleted food that the meal already has, so it does not hold the save up.
+    await userEvent.click(screen.getByRole('button', { name: 'Save meal' }))
+    expect(screen.queryByText('Change or remove the marked items before saving.')).not.toBeInTheDocument()
+    expect(update).toHaveBeenCalledWith(4, {
+      name: 'Usual breakfast',
+      items: [
+        { food_id: 7, quantity: 50, unit: 'g' },
+        { food_id: 8, quantity: 200, unit: 'ml' },
+      ],
+    })
+  })
+
+  it('still opens the meal when it cannot find out whether a food was deleted', async () => {
+    const lostServing = unavailable({ food: makeFood({ serving_size: null, serving_label: null }), quantity: 1, unit: 'serving' })
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(makeSavedMeal({ items: [lostServing, milkItem] }))
+    vi.spyOn(nutritionApi, 'food').mockRejectedValue(new ApiError(500, 'Server exploded'))
+    renderEditor('/nutrition/meals/4')
+
+    // What its food shows is the best that is known.
+    expect(await screen.findByText('This food no longer has a serving size. Change the portion.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not ask about foods when the meal has nothing that needs it', async () => {
+    // One item whose food is plainly deleted (nothing else explains it), one that is fine, one whose food is gone.
+    const gone = unavailable({ id: 5, food: null, food_id: null, food_name: 'Old cereal', brand: null })
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(makeSavedMeal({ items: [unavailable(), milkItem, gone] }))
+    const exists = vi.spyOn(nutritionApi, 'food')
+    renderEditor('/nutrition/meals/4')
+
+    expect(await screen.findByText('This food was deleted. It is skipped when the meal is logged.')).toBeInTheDocument()
+    expect(screen.getByText('This food no longer exists. Remove it to save.')).toBeInTheDocument()
+    expect(exists).not.toHaveBeenCalled()
   })
 
   it('deletes the meal only after the confirm step', async () => {
@@ -301,6 +468,17 @@ describe('Edit meal', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/nutrition/library?tab=meals')
     await userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
+  it('cuts a very long name in the delete question, so that it fits a narrow sheet', async () => {
+    const long = 'post_workout_protein_shake_with_banana_and_oats_'.repeat(4)
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(makeSavedMeal({ name: long }))
+    renderEditor('/nutrition/meals/4')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete meal' }))
+    const question = within(screen.getByRole('dialog', { name: 'Delete meal?' })).getByText(/^Delete post/)
+    expect(question.textContent).not.toContain(long)
+    expect(question.textContent).toMatch(/^Delete post_workout_protein_sha\u200bke_.*…\? Diary entries/)
   })
 
   it('shows why a delete failed and stays on the meal', async () => {

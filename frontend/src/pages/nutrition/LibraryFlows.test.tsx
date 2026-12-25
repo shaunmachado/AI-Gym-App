@@ -1,11 +1,12 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { mealLabel } from '../../components/nutrition/portion'
+import { ApiError } from '../../services/api'
 import { nutritionApi } from '../../services/nutrition'
 import { makeEntry, makeFood, makeNutrients, makePortionItem, makeRecipe, makeSavedMeal } from '../../test/nutritionFixtures'
-import type { DayLog, LogEntry, MealType } from '../../types/nutrition'
+import type { DayLog, LogEntry, LogSavedMealResult, MealType, Recipe } from '../../types/nutrition'
 import { todayIso } from '../../utils/dates'
 import NutritionPage from './NutritionPage'
 
@@ -45,6 +46,140 @@ function renderAfterHome(path: string) {
     </MemoryRouter>,
   )
 }
+
+/** A promise the test settles when it chooses, for a request that is still in flight. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+const phoneBack = () => userEvent.click(screen.getByRole('button', { name: 'Phone back' }))
+
+describe('Leaving the library', () => {
+  it('opened from the diary, its arrow steps back to the day it was opened from, so one Back then leaves the diary', async () => {
+    const loadDay = vi.spyOn(nutritionApi, 'day').mockResolvedValue(day())
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([])
+    vi.spyOn(nutritionApi, 'recipes').mockResolvedValue([])
+    renderAfterHome(`/nutrition?date=${DATE}`)
+
+    await userEvent.click(await screen.findByRole('link', { name: 'My foods' }))
+    expect(screen.getByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    // Another tab of the library is still the library that was opened from the diary.
+    await userEvent.click(screen.getByRole('button', { name: 'Recipes' }))
+    expect(await screen.findByText(/No recipes yet/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'Back to the food diary' }))
+
+    // The day that was on screen, not a new copy of the diary on today.
+    expect(await screen.findByRole('heading', { name: 'Food' })).toBeInTheDocument()
+    expect(loadDay).toHaveBeenLastCalledWith(DATE)
+    expect(loadDay).not.toHaveBeenCalledWith(todayIso())
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
+  it('opened directly, its arrow puts the diary in its place, so Back does not reopen the library', async () => {
+    vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([], todayIso()))
+    vi.spyOn(nutritionApi, 'searchFoods').mockResolvedValue([])
+    renderAfterHome('/nutrition/library')
+
+    await userEvent.click(screen.getByRole('link', { name: 'Back to the food diary' }))
+    expect(await screen.findByRole('heading', { name: 'Food' })).toBeInTheDocument()
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
+  it('a recipe that is gone, opened from the list, leads back to the list and not to a second copy of it', async () => {
+    vi.spyOn(nutritionApi, 'recipes').mockResolvedValue([makeRecipe()])
+    vi.spyOn(nutritionApi, 'recipe').mockRejectedValue(new ApiError(404, 'Recipe not found'))
+    renderAfterHome('/nutrition/library?tab=recipes')
+
+    await userEvent.click(await screen.findByRole('link', { name: /Overnight oats/ }))
+    expect(await screen.findByText('This recipe was not found. It may have been deleted.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'Go to your recipes' }))
+
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Recipes' })).toHaveAttribute('aria-pressed', 'true')
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
+  it('a meal that cannot be logged is edited from its Log sheet, and the library is still one Back from leaving', async () => {
+    const stale = makeSavedMeal({ items: [makePortionItem({ food: null, available: false })] })
+    vi.spyOn(nutritionApi, 'savedMeals').mockResolvedValue([stale])
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(stale)
+    renderAfterHome('/nutrition/library?tab=meals')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Usual breakfast' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Log Usual breakfast' })).getByRole('link', { name: 'Edit this meal' }))
+    expect(await screen.findByLabelText('Name')).toHaveValue('Usual breakfast')
+
+    await userEvent.click(screen.getByRole('link', { name: 'Back to saved meals' }))
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Meals' })).toHaveAttribute('aria-pressed', 'true')
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
+  it('does not step back again when a recipe is saved after the user has left its editor', async () => {
+    const oats = makeRecipe()
+    const saving = deferred<Recipe>()
+    vi.spyOn(nutritionApi, 'recipes').mockResolvedValue([oats])
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(oats)
+    vi.spyOn(nutritionApi, 'updateRecipe').mockReturnValue(saving.promise)
+    renderAfterHome('/nutrition/library?tab=recipes')
+
+    await userEvent.click(await screen.findByRole('link', { name: /Overnight oats/ }))
+    expect(await screen.findByLabelText('Name')).toHaveValue('Overnight oats')
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    // The save is slow and the user goes back to the list in the meantime.
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+
+    await act(async () => saving.resolve(oats))
+    // The answer finds the user in the library and leaves them there: one more step back would be out of the diary.
+    expect(screen.getByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Home' })).not.toBeInTheDocument()
+  })
+
+  it('does not step back again when a meal is deleted after the user has left its editor', async () => {
+    const breakfast = makeSavedMeal()
+    const deleting = deferred<void>()
+    vi.spyOn(nutritionApi, 'savedMeals').mockResolvedValue([breakfast])
+    vi.spyOn(nutritionApi, 'savedMeal').mockResolvedValue(breakfast)
+    vi.spyOn(nutritionApi, 'deleteSavedMeal').mockReturnValue(deleting.promise)
+    renderAfterHome('/nutrition/library?tab=meals')
+
+    await userEvent.click(await screen.findByRole('link', { name: /Usual breakfast/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete meal' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Delete meal?' })).getByRole('button', { name: 'Delete' }))
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+
+    await act(async () => deleting.resolve())
+    expect(screen.getByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Home' })).not.toBeInTheDocument()
+  })
+
+  it('does not open the diary when a meal is logged after the user has left the library', async () => {
+    const logging = deferred<LogSavedMealResult>()
+    vi.spyOn(nutritionApi, 'savedMeals').mockResolvedValue([makeSavedMeal()])
+    vi.spyOn(nutritionApi, 'logSavedMeal').mockReturnValue(logging.promise)
+    const loadDay = vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([], todayIso()))
+    renderAfterHome('/nutrition/library?tab=meals')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Usual breakfast' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Log Usual breakfast' })).getByRole('button', { name: /^Add to / }))
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+
+    await act(async () => logging.resolve({ entries: [makeEntry()], skipped: [] }))
+    expect(screen.getByRole('heading', { name: 'Home' })).toBeInTheDocument()
+    expect(loadDay).not.toHaveBeenCalled()
+  })
+})
 
 describe('Recipes in the library', () => {
   it('makes a recipe from the Recipes tab and comes back to the list with it, one Back from leaving', async () => {
@@ -105,12 +240,14 @@ describe('Recipes in the library', () => {
   it('logs a recipe from the list like any food: its portion step, then the diary', async () => {
     const oats = makeRecipe()
     vi.spyOn(nutritionApi, 'recipes').mockResolvedValue([oats])
+    const load = vi.spyOn(nutritionApi, 'food').mockResolvedValue(oats.food)
     const add = vi.spyOn(nutritionApi, 'addEntry').mockResolvedValue(makeEntry())
     const loadDay = vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([], todayIso()))
     renderAfterHome('/nutrition/library?tab=recipes')
 
     await userEvent.click(await screen.findByRole('button', { name: 'Log Overnight oats' }))
     expect(await screen.findByRole('heading', { name: 'Overnight oats' })).toBeInTheDocument()
+    expect(load).toHaveBeenCalledWith(30)
     // One serving of 50 g at 450 kcal per 100 g.
     expect(screen.getByTestId('portion-kcal')).toHaveTextContent('225')
     await userEvent.click(screen.getByRole('button', { name: /^Add to / }))
@@ -118,6 +255,40 @@ describe('Recipes in the library', () => {
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ food_id: 30, eaten_on: todayIso(), quantity: 1, unit: 'serving' }))
     expect(await screen.findByRole('heading', { name: 'Food' })).toBeInTheDocument()
     expect(loadDay).toHaveBeenCalledWith(todayIso())
+  })
+
+  it('shows a recipe as it is now when the user comes back to its portion step after editing it', async () => {
+    const oats = makeRecipe()
+    // Saved with 4 servings instead of 2: a serving is 25 g, not 50 g.
+    const lighter = { ...oats.food, serving_size: 25 }
+    vi.spyOn(nutritionApi, 'recipes').mockResolvedValue([oats])
+    vi.spyOn(nutritionApi, 'recipe').mockResolvedValue(oats)
+    const update = vi.spyOn(nutritionApi, 'updateRecipe').mockResolvedValue({ ...oats, servings: 4, food: lighter })
+    const load = vi.spyOn(nutritionApi, 'food').mockResolvedValueOnce(oats.food).mockResolvedValue(lighter)
+    const add = vi.spyOn(nutritionApi, 'addEntry').mockResolvedValue(makeEntry())
+    vi.spyOn(nutritionApi, 'day').mockResolvedValue(day([], todayIso()))
+    renderAfterHome('/nutrition/library?tab=recipes')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Log Overnight oats' }))
+    expect(await screen.findByTestId('portion-kcal')).toHaveTextContent('225')
+    await userEvent.click(screen.getByRole('link', { name: 'Edit recipe' }))
+    const servings = await screen.findByLabelText('Servings')
+    await userEvent.clear(servings)
+    await userEvent.type(servings, '4')
+    await userEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+    expect(update).toHaveBeenCalledWith(3, expect.objectContaining({ servings: 4 }))
+
+    // The Recipes tab took the editor's place. Back returns to the portion step, which history kept with the old food.
+    expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Overnight oats' })).toBeInTheDocument()
+    // The food was asked for again: one serving is now 25 g at 450 kcal per 100 g.
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(/^Serving: .*25 g$/)).toBeInTheDocument()
+    expect(screen.getByTestId('portion-kcal')).toHaveTextContent('112.5')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Add to / }))
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ food_id: 30, quantity: 1, unit: 'serving' }))
   })
 })
 
@@ -172,8 +343,8 @@ describe('Saved meals in the library and the diary', () => {
 
     // Only a slot with entries offers it.
     const slot = await screen.findByRole('region', { name: 'Breakfast' })
-    expect(within(screen.getByRole('region', { name: 'Lunch' })).queryByRole('button', { name: 'Save as meal' })).not.toBeInTheDocument()
-    await userEvent.click(within(slot).getByRole('button', { name: 'Save as meal' }))
+    expect(within(screen.getByRole('region', { name: 'Lunch' })).queryByRole('button', { name: /^Save as meal/ })).not.toBeInTheDocument()
+    await userEvent.click(within(slot).getByRole('button', { name: 'Save as meal: breakfast' }))
     const dialog = screen.getByRole('dialog', { name: 'Save breakfast as a meal' })
     const name = within(dialog).getByLabelText('Name')
     await userEvent.clear(name)
@@ -185,6 +356,12 @@ describe('Saved meals in the library and the diary', () => {
     expect(await screen.findByRole('heading', { name: 'Food library' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Meals' })).toHaveAttribute('aria-pressed', 'true')
     expect(await screen.findByRole('link', { name: /Usual breakfast/ })).toBeInTheDocument()
+
+    // The library was opened from that day: its arrow steps back to it, and one Back then leaves the diary.
+    await userEvent.click(screen.getByRole('link', { name: 'Back to the food diary' }))
+    expect(await screen.findByRole('heading', { name: 'Food' })).toBeInTheDocument()
+    await phoneBack()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
   })
 
   it('adds a saved meal from the Add food screen to the day and slot it was opened for', async () => {

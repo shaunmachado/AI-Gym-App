@@ -4,6 +4,8 @@ All four areas are built and merged. The interactive API docs at http://localhos
 
 Phases 2 to 5 are built in parallel. These are the agreements between features so each can be built and tested on its own. Base path for every endpoint: `/api/v1`. Every endpoint requires a logged-in user, and every query must be limited to that user's data (return 404, not 403, for another user's object).
 
+Calorie tracking came later and has its own contract: [nutrition-api.md](nutrition-api.md) covers the food, diary, target, recipe and saved-meal endpoints under `/api/v1/nutrition`, with the portion and recipe maths. Its files are `routers/nutrition.py`, `routers/nutrition_library.py`, the matching services, repositories and schemas, `services/open_food_facts.py`, and on the frontend `pages/nutrition/`, `components/nutrition/`, `services/nutrition.ts` and `types/nutrition.ts`.
+
 ## Ownership
 
 | Area | Backend files | Frontend files |
